@@ -1,0 +1,10 @@
+{
+  "id": "math-flow",
+  "name": "Math Flow",
+  "version": "1.0.0",
+  "minAppVersion": "1.6.0",
+  "description": "Zero-friction math problem solving: IME-like LaTeX conversion without manual $, in-document SVG geometry with macOS trackpad haptics, exact inline arithmetic, and Canvas proof synthesis.",
+  "author": "Alan Chang",
+  "authorUrl": "https://github.com/highping1009",
+  "isDesktopOnly": true
+}
