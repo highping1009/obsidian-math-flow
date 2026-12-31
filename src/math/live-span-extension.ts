@@ -2,7 +2,13 @@ import { Extension, Prec, StateEffect, StateField, Transaction } from "@codemirr
 import { Decoration, EditorView, ViewPlugin, ViewUpdate, keymap } from "@codemirror/view";
 import { MathFlowSettings } from "../settings-types";
 import { MathConcept, buildConceptRegistry } from "./concepts";
-import { CandidateOption, findMathCandidateAtCursor, parseMathFragment } from "./parser";
+import {
+  CandidateOption,
+  findLatexCandidatesForExisting,
+  findMathCandidateAroundCursor,
+  findMathCandidateAtCursor,
+  parseMathFragment
+} from "./parser";
 import { AdaptiveRanker } from "./ranker";
 import { findExistingDollarSpan, isExemptPosition, isStandaloneLine } from "./segmenter";
 import { CandidatePopover, MathRendererFn } from "./candidate-popover";
@@ -25,41 +31,24 @@ export interface LiveSpanState {
 
 export const setLiveSpanEffect = StateEffect.define<LiveSpanState | null>();
 export const internalMathTx = StateEffect.define<boolean>();
+export const triggerConvertCommandEffect = StateEffect.define<{ reverse: boolean }>();
 
 let nextSpanId = 1;
+
+/**
+ * Triggers conversion / candidate cycling on the given CodeMirror EditorView.
+ * Invoked by Obsidian's native HotkeyManager commands (`math-flow:convert-or-cycle` & `math-flow:cycle-prev`).
+ */
+export function dispatchConvertOrCycle(view: EditorView, reverse = false): void {
+  view.dispatch({
+    effects: triggerConvertCommandEffect.of({ reverse })
+  });
+}
 
 export interface LiveSpanDeps {
   getSettings: () => MathFlowSettings;
   ranker: AdaptiveRanker;
   renderMathFn?: MathRendererFn;
-}
-
-/**
- * Matches a user-configured shortcut string like "Alt-Space", "Ctrl-;", "Mod-." against a KeyboardEvent.
- */
-export function matchesShortcut(e: KeyboardEvent, shortcut: string, reverse = false): boolean {
-  const parts = shortcut
-    .split("-")
-    .map((p) => p.trim().toLowerCase())
-    .filter(Boolean);
-  if (parts.length === 0) return false;
-  const key = parts[parts.length - 1];
-  const mods = new Set(parts.slice(0, -1));
-
-  const wantAlt = mods.has("alt") || mods.has("option");
-  const wantCtrl = mods.has("ctrl") || mods.has("control");
-  const wantMeta = mods.has("mod") || mods.has("cmd") || mods.has("meta");
-  const wantShift = reverse ? !mods.has("shift") : mods.has("shift");
-
-  if (e.altKey !== wantAlt) return false;
-  if (e.ctrlKey !== wantCtrl) return false;
-  if (e.metaKey !== wantMeta) return false;
-  if (e.shiftKey !== wantShift) return false;
-
-  if (key === "space") return e.code === "Space" || e.key === " ";
-  if (key === ";") return e.code === "Semicolon" || e.key === ";";
-  if (key === ".") return e.code === "Period" || e.key === ".";
-  return e.key.toLowerCase() === key || e.code.toLowerCase() === `key${key}`;
 }
 
 function getConcepts(settings: MathFlowSettings): MathConcept[] {
@@ -268,13 +257,43 @@ export function createLiveSpanExtension(deps: LiveSpanDeps): Extension {
   }
 
   /**
-   * Triggers Alt+Space (or Shift+Alt+Space) conversion / cycling at the current cursor.
+   * Triggers conversion / candidate cycling at the current cursor or selection.
+   * Supports:
+   * - Active live span (convertible -> convert & open popover; converted -> cycle & open popover)
+   * - Non-empty text selection (e.g. user highlighted `a+b/c`)
+   * - Existing committed `$...$` or `$$...$$` formula (reverse-matches sibling LaTeX candidates!)
+   * - Plain text anywhere around cursor (start, middle, or end of word, even in `off` mode!)
    */
   function triggerConvertOrCycle(view: EditorView, reverse = false): boolean {
     if (view.composing) return false;
     const settings = deps.getSettings();
     const sel = view.state.selection.main;
-    if (!sel.empty) return false;
+    const concepts = getConcepts(settings);
+
+    // Case 0: Non-empty selection -> parse selected text directly!
+    if (!sel.empty) {
+      const selected = view.state.sliceDoc(sel.from, sel.to);
+      const line = view.state.doc.lineAt(sel.from);
+      const standalone =
+        sel.to <= line.to && isStandaloneLine(line.text, sel.from - line.from, sel.to - line.from);
+      const parsed = parseMathFragment(selected, concepts, { standaloneLine: standalone });
+      if (!parsed) return false;
+      const ranked = deps.ranker.rankCandidates(parsed.candidates, settings.enableAdaptiveLearning);
+      const span: LiveSpanState = {
+        spanId: nextSpanId++,
+        from: sel.from,
+        to: sel.to,
+        rawBuffer: parsed.raw,
+        candidates: ranked,
+        activeIndex: 0,
+        status: "convertible",
+        popoverOpen: false,
+        wasAutoTriggered: false,
+        isFreshEnter: true
+      };
+      applyCandidateAtIndex(view, span, 0, true);
+      return true;
+    }
 
     const existing = view.state.field(liveSpanField);
     if (existing && sel.head >= existing.from && sel.head <= existing.to) {
@@ -299,49 +318,40 @@ export function createLiveSpanExtension(deps: LiveSpanDeps): Extension {
 
     const line = view.state.doc.lineAt(pos);
     const col = pos - line.from;
-    const concepts = getConcepts(settings);
 
-    // Case A: Cursor is inside an existing $...$ or $$...$$ span
+    // Case A: Cursor is inside or adjacent to an existing $...$ or $$...$$ span
     const dollarSpan = findExistingDollarSpan(line.text, col);
     if (dollarSpan) {
-      const parsed = parseMathFragment(dollarSpan.inner, concepts, {
-        standaloneLine: isStandaloneLine(line.text, dollarSpan.from, dollarSpan.to)
+      const standalone = isStandaloneLine(line.text, dollarSpan.from, dollarSpan.to);
+      const rev = findLatexCandidatesForExisting(dollarSpan.inner, concepts, {
+        standaloneLine: standalone,
+        currentDisplay: dollarSpan.display
       });
-      const baseCand: CandidateOption = {
-        latex: dollarSpan.inner,
-        wrapped: dollarSpan.display ? `$$${dollarSpan.inner}$$` : `$${dollarSpan.inner}$`,
-        conceptKeys: []
-      };
-      const altDisplay: CandidateOption = {
-        latex: dollarSpan.inner,
-        wrapped: dollarSpan.display ? `$${dollarSpan.inner}$` : `$$${dollarSpan.inner}$$`,
-        label: dollarSpan.display ? "行內" : "置中",
-        conceptKeys: []
-      };
-      const candidates = parsed
-        ? deps.ranker.rankCandidates(parsed.candidates, settings.enableAdaptiveLearning)
-        : [baseCand, altDisplay];
+      const step = reverse ? -1 : 1;
+      const nextIdx =
+        rev.candidates.length > 1
+          ? ((rev.activeIndex + step) % rev.candidates.length + rev.candidates.length) %
+            rev.candidates.length
+          : 0;
 
       const span: LiveSpanState = {
         spanId: nextSpanId++,
         from: line.from + dollarSpan.from,
         to: line.from + dollarSpan.to,
-        rawBuffer: dollarSpan.inner,
-        candidates,
-        activeIndex: 0,
+        rawBuffer: rev.rawFallback,
+        candidates: rev.candidates,
+        activeIndex: rev.activeIndex,
         status: "converted",
         popoverOpen: true,
         wasAutoTriggered: false,
         isFreshEnter: true
       };
-      view.dispatch({
-        effects: [internalMathTx.of(true), setLiveSpanEffect.of(span)]
-      });
+      applyCandidateAtIndex(view, span, nextIdx, true);
       return true;
     }
 
-    // Case B: Plain text candidate right before cursor (works even in "off" mode!)
-    const match = findMathCandidateAtCursor(line.text, col, concepts);
+    // Case B: Plain text candidate around cursor (start, middle, or end — works even in "off" mode!)
+    const match = findMathCandidateAroundCursor(line.text, col, concepts);
     if (!match) return false;
     const ranked = deps.ranker.rankCandidates(match.candidates, settings.enableAdaptiveLearning);
     const newSpan: LiveSpanState = {
@@ -478,6 +488,17 @@ export function createLiveSpanExtension(deps: LiveSpanDeps): Extension {
       }
 
       update(update: ViewUpdate): void {
+        // Handle native Obsidian command trigger dispatched via StateEffect
+        for (const tr of update.transactions) {
+          for (const eff of tr.effects) {
+            if (eff.is(triggerConvertCommandEffect)) {
+              const { reverse } = eff.value;
+              queueMicrotask(() => triggerConvertOrCycle(update.view, reverse));
+              return;
+            }
+          }
+        }
+
         const prevField = update.startState.field(liveSpanField);
         const nextField = update.state.field(liveSpanField);
 
@@ -692,7 +713,7 @@ export function createLiveSpanExtension(deps: LiveSpanDeps): Extension {
     }
   );
 
-  // Keyboard interactions (strictly digit-safe & IME-safe) + blur cleanup on tab switch
+  // Blur cleanup on tab switch (conversion shortcut itself is registered as a real Obsidian Hotkey Command)
   const domKeyHandler = EditorView.domEventHandlers({
     blur(_event, view) {
       const span = view.state.field(liveSpanField);
@@ -702,28 +723,6 @@ export function createLiveSpanExtension(deps: LiveSpanDeps): Extension {
           effects: [internalMathTx.of(true), setLiveSpanEffect.of(null)]
         });
       }
-      return false;
-    },
-    keydown(event, view) {
-      if (event.isComposing || view.composing) return false;
-      const settings = deps.getSettings();
-
-      // Configurable Convert / Cycle shortcut (default Alt+Space / Shift+Alt+Space)
-      if (matchesShortcut(event, settings.convertShortcut, false)) {
-        if (triggerConvertOrCycle(view, false)) {
-          event.preventDefault();
-          event.stopPropagation();
-          return true;
-        }
-      }
-      if (matchesShortcut(event, settings.convertShortcut, true)) {
-        if (triggerConvertOrCycle(view, true)) {
-          event.preventDefault();
-          event.stopPropagation();
-          return true;
-        }
-      }
-
       return false;
     }
   });

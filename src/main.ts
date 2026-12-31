@@ -1,9 +1,10 @@
 import * as path from "path";
+import { EditorView } from "@codemirror/view";
 import { Editor, FileSystemAdapter, MarkdownFileInfo, MarkdownView, Notice, Plugin, finishRenderMath, renderMath } from "obsidian";
 import { DEFAULT_SETTINGS, MathFlowSettings } from "./settings-types";
 import { MathFlowSettingTab } from "./settings";
 import { AdaptiveMemoryData, AdaptiveRanker, EMPTY_ADAPTIVE_MEMORY } from "./math/ranker";
-import { createLiveSpanExtension } from "./math/live-span-extension";
+import { createLiveSpanExtension, dispatchConvertOrCycle } from "./math/live-span-extension";
 import { createInlineCalcExtension } from "./math/inline-calc";
 import { createEmptyScene, serializeSceneToSvg } from "./geometry/model";
 import { InlineSvgEmbedUpgrader } from "./geometry/inline-svg-widget";
@@ -63,7 +64,29 @@ export default class MathFlowPlugin extends Plugin {
     this.edgeLabelHook = new CanvasEdgeLabelHook();
     this.edgeLabelHook.attach();
 
-    // Command 1: ⌘+D — Insert borderless inline geometry SVG right in the document
+    // Command 1: ⌥+Space — Convert / Cycle math candidate (native Obsidian Hotkey!)
+    this.addCommand({
+      id: "convert-or-cycle",
+      name: "轉換／輪換數學候選",
+      hotkeys: [{ modifiers: ["Alt"], key: " " }],
+      editorCallback: (editor: Editor) => {
+        const cm = (editor as unknown as { cm?: EditorView }).cm;
+        if (cm) dispatchConvertOrCycle(cm, false);
+      }
+    });
+
+    // Command 2: ⇧+⌥+Space — Cycle previous math candidate (native Obsidian Hotkey!)
+    this.addCommand({
+      id: "cycle-prev",
+      name: "輪換上一個數學候選",
+      hotkeys: [{ modifiers: ["Alt", "Shift"], key: " " }],
+      editorCallback: (editor: Editor) => {
+        const cm = (editor as unknown as { cm?: EditorView }).cm;
+        if (cm) dispatchConvertOrCycle(cm, true);
+      }
+    });
+
+    // Command 3: ⌘+D — Insert borderless inline geometry SVG right in the document (native Obsidian Hotkey!)
     this.addCommand({
       id: "insert-inline-geometry",
       name: "在游標處原地插入幾何畫區",

@@ -4,7 +4,6 @@ export type SvgFolderMode = "obsidian-default" | "custom";
 
 export interface MathFlowSettings {
   conversionMode: ConversionMode;
-  convertShortcut: string;
   showConvertibleUnderline: boolean;
   customAliases: string;
   enableAdaptiveLearning: boolean;
@@ -17,7 +16,6 @@ export interface MathFlowSettings {
 
 export const DEFAULT_SETTINGS: MathFlowSettings = {
   conversionMode: "auto",
-  convertShortcut: "Alt-Space",
   showConvertibleUnderline: true,
   customAliases: "",
   enableAdaptiveLearning: true,

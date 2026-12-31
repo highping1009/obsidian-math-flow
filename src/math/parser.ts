@@ -804,6 +804,129 @@ export function findMathCandidateAtCursor(
 }
 
 /**
+ * Scans BOTH backward and forward around `cursorCol` so pressing ⌥+Space works even when
+ * the cursor sits in the middle or at the start of a convertible word (e.g. `a|b`, `|角ABC`).
+ */
+export function findMathCandidateAroundCursor(
+  line: string,
+  cursorCol: number,
+  concepts: MathConcept[] = BUILTIN_CONCEPTS
+): MathParseResult | null {
+  // First try exact backward match ending at cursor (fast path while typing)
+  const atEnd = findMathCandidateAtCursor(line, cursorCol, concepts);
+
+  // Expand forward to the end of the current non-whitespace/non-punctuation run
+  let end = cursorCol;
+  const maxEnd = Math.min(line.length, cursorCol + 32);
+  while (end < maxEnd && !PROSE_BREAK_RE.test(line[end]) && line[end] !== " " && line[end] !== "$") {
+    end++;
+  }
+
+  if (end > cursorCol) {
+    const expanded = findMathCandidateAtCursor(line, end, concepts);
+    if (expanded && expanded.from <= cursorCol && expanded.to >= cursorCol) {
+      if (!atEnd || expanded.to - expanded.from > atEnd.to - atEnd.from) {
+        return expanded;
+      }
+    }
+  }
+  return atEnd;
+}
+
+/**
+ * Reverse-matches an already-converted LaTeX expression (inside $...$ or $$...$$)
+ * back to its Concept family so pressing ⌥+Space on an older committed formula
+ * (e.g. `\angle ABC`, `\frac{a}{b}`, `\le`, `\varepsilon`) still cycles all sibling candidates!
+ */
+export function findLatexCandidatesForExisting(
+  innerLatex: string,
+  concepts: MathConcept[] = BUILTIN_CONCEPTS,
+  options?: { standaloneLine?: boolean; currentDisplay?: boolean }
+): { candidates: CandidateOption[]; activeIndex: number; rawFallback: string } {
+  const trimmed = innerLatex.trim();
+  const candidates: CandidateOption[] = [];
+  const seen = new Set<string>();
+  let rawFallback = trimmed;
+
+  const pushCand = (latex: string, label?: string, conceptKeys: string[] = [], display = false) => {
+    const wrapped = display ? `$$${latex}$$` : `$${latex}$`;
+    if (seen.has(wrapped)) return;
+    seen.add(wrapped);
+    candidates.push({ latex, wrapped, label, conceptKeys, display });
+  };
+
+  // 1. Check fraction <-> inline quotient: \frac{num}{den}
+  const fracMatch = trimmed.match(/^\\frac\{([^{}]+)\}\{([^{}]+)\}$/);
+  if (fracMatch) {
+    const num = fracMatch[1].trim();
+    const den = fracMatch[2].trim();
+    rawFallback = `${num}/${den}`;
+    pushCand(trimmed);
+    pushCand(`${num}/${den}`, "行內商");
+  }
+
+  // 2. Check prefix_geom / prefix_unary concepts (e.g. \angle ABC <-> \measuredangle ABC <-> \sphericalangle ABC)
+  for (const concept of concepts) {
+    if (concept.templates.length <= 1) continue;
+    for (const tpl of concept.templates) {
+      if (tpl.latex.includes("$1")) {
+        const escaped = tpl.latex
+          .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+          .replace("\\$1", "(.+)");
+        const re = new RegExp(`^${escaped}$`);
+        const m = trimmed.match(re);
+        if (m) {
+          const arg = m[1].trim();
+          rawFallback = `${concept.aliases[0]?.text ?? ""}${arg}`;
+          for (const sib of concept.templates) {
+            pushCand(sib.latex.replace("$1", arg), sib.label, [`${concept.id}::${sib.latex}`]);
+          }
+          break;
+        }
+      } else {
+        // Exact symbol or infix swap inside expression
+        const escaped = tpl.latex.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const re = new RegExp(`(^|[^A-Za-z\\\\])${escaped}(?![A-Za-z])`);
+        if (re.test(trimmed)) {
+          if (trimmed === tpl.latex) {
+            rawFallback = concept.aliases[0]?.text ?? trimmed;
+          }
+          for (const sib of concept.templates) {
+            const replaced = trimmed.replace(re, `$1${sib.latex}`);
+            pushCand(replaced, sib.label, [`${concept.id}::${sib.latex}`]);
+          }
+          break;
+        }
+      }
+    }
+    if (candidates.length > 1) break;
+  }
+
+  // 3. Always ensure current form is included
+  if (candidates.length === 0) {
+    pushCand(trimmed, undefined, [], Boolean(options?.currentDisplay));
+  }
+
+  // 4. Offer inline <-> display $$ toggle when standalone or currently display
+  if (options?.standaloneLine || options?.currentDisplay) {
+    const primaryLatex = candidates[0].latex;
+    pushCand(
+      primaryLatex,
+      options?.currentDisplay ? "行內" : "置中",
+      ["layout::display"],
+      !options?.currentDisplay
+    );
+  }
+
+  const currentWrapped = options?.currentDisplay ? `$$${trimmed}$$` : `$${trimmed}$`;
+  const activeIdx = Math.max(
+    0,
+    candidates.findIndex((c) => c.wrapped === currentWrapped)
+  );
+  return { candidates, activeIndex: activeIdx, rawFallback };
+}
+
+/**
  * Macro-segments a full mixed line (e.g. "設x屬於RR且角ABC=90度") into prose and math islands.
  * Useful for batch verification and testing segmentation accuracy.
  */

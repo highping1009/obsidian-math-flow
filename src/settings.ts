@@ -33,19 +33,29 @@ export class MathFlowSettingTab extends PluginSettingTab {
           })
       );
 
-    // 2. Convert / Cycle Shortcut
+    // 2. Native Obsidian Hotkeys (Convert/Cycle + Inline Geometry)
+    const hm = (this.app as unknown as {
+      hotkeyManager?: { printHotkeyForCommand?: (id: string) => string };
+      setting?: {
+        openTabById?: (id: string) => void;
+        activeTab?: { setQuery?: (q: string) => void; searchComponent?: { setValue?: (v: string) => void } };
+      };
+    });
+    const convertKey = hm.hotkeyManager?.printHotkeyForCommand?.("math-flow:convert-or-cycle") || "未設定";
+    const geoKey = hm.hotkeyManager?.printHotkeyForCommand?.("math-flow:insert-inline-geometry") || "未設定";
+
     new Setting(containerEl)
-      .setName("轉換／輪換快捷鍵")
-      .setDesc("預設 Alt-Space（⌥+Space）。若與 Raycast / Alfred 衝突，可改為 Ctrl-; 或 Mod-.")
-      .addText((text) =>
-        text
-          .setPlaceholder("Alt-Space")
-          .setValue(this.plugin.settings.convertShortcut)
-          .onChange(async (val) => {
-            const trimmed = val.trim() || "Alt-Space";
-            this.plugin.settings.convertShortcut = trimmed;
-            await this.plugin.saveSettings();
-          })
+      .setName("快捷鍵設定（Obsidian 原生）")
+      .setDesc(`轉換／輪換候選：${convertKey}　｜　原地插入幾何畫區：${geoKey}。點擊右側按鈕可直接在 Obsidian 原生快捷鍵頁面自訂。`)
+      .addButton((btn) =>
+        btn.setButtonText("前往快捷鍵設定").onClick(() => {
+          hm.setting?.openTabById?.("hotkeys");
+          setTimeout(() => {
+            const tab = hm.setting?.activeTab;
+            tab?.setQuery?.("Math Flow");
+            tab?.searchComponent?.setValue?.("Math Flow");
+          }, 50);
+        })
       );
 
     // 3. Convertible Hint Underline

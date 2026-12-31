@@ -3,7 +3,7 @@ import { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS, MathFlowSettings } from "../src/settings-types";
 import { AdaptiveRanker } from "../src/math/ranker";
-import { createLiveSpanExtension } from "../src/math/live-span-extension";
+import { createLiveSpanExtension, dispatchConvertOrCycle } from "../src/math/live-span-extension";
 import {
   createInlineCalcExtension,
   evaluateArithmetic,
@@ -154,23 +154,15 @@ describe("Live Composition Span (Zero-$ IME Conversion + Live Extension)", () =>
     pop.hide();
   });
 
-  it("cycles candidates with Alt+Space, never steals digit keys, and reverts with Backspace", async () => {
+  it("cycles candidates via command, supports mid-word/selection/committed LaTeX, never steals digits, and reverts with Backspace", async () => {
     const { view, cleanup } = createEditor("");
     try {
       typeText(view, "角ABC");
       await flushMicrotasks();
       expect(view.state.doc.toString()).toBe("$\\angle ABC$");
 
-      // Press Alt+Space -> cycles to directed angle \measuredangle ABC and opens popover
-      view.contentDOM.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: " ",
-          code: "Space",
-          altKey: true,
-          bubbles: true,
-          cancelable: true
-        })
-      );
+      // Trigger convert-or-cycle command -> cycles to directed angle \measuredangle ABC and opens popover
+      dispatchConvertOrCycle(view, false);
       await new Promise((r) => setTimeout(r, 30));
       expect(view.state.doc.toString()).toBe("$\\measuredangle ABC$");
       expect(document.querySelector(".mf-candidate-popover")).not.toBeNull();
@@ -198,6 +190,28 @@ describe("Live Composition Span (Zero-$ IME Conversion + Live Extension)", () =>
         expect(v2.state.doc.toString()).toBe("$\\angle 1$");
       } finally {
         c2();
+      }
+
+      // Mid-word cursor: cursor in the middle of "a/b" (pos 1) converts entire "a/b"
+      const { view: v3, cleanup: c3 } = createEditor("a/b");
+      try {
+        v3.dispatch({ selection: { anchor: 1 } });
+        dispatchConvertOrCycle(v3, false);
+        await new Promise((r) => setTimeout(r, 30));
+        expect(v3.state.doc.toString()).toBe("$\\frac{a}{b}$");
+      } finally {
+        c3();
+      }
+
+      // Already-committed formula: clicking back onto "$\angle ABC$" and triggering command cycles to \measuredangle ABC!
+      const { view: v4, cleanup: c4 } = createEditor("$\\angle ABC$");
+      try {
+        v4.dispatch({ selection: { anchor: 5 } });
+        dispatchConvertOrCycle(v4, false);
+        await new Promise((r) => setTimeout(r, 30));
+        expect(v4.state.doc.toString()).toBe("$\\measuredangle ABC$");
+      } finally {
+        c4();
       }
     } finally {
       cleanup();
