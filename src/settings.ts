@@ -130,12 +130,26 @@ export class MathFlowSettingTab extends PluginSettingTab {
     // --- Group B: In-Document Geometry ---
     new Setting(containerEl).setName("文件內幾何繪圖").setHeading();
 
-    // 6. SVG Storage Location
+    // 6. GoodNotes-style Hold-to-Shape & Adjust
+    new Setting(containerEl)
+      .setName("停頓自動成形（類 GoodNotes）")
+      .setDesc("畫線或畫圓時停留約 0.38 秒即自動吸附成形並微震動，不放手繼續滑動即可即時微調線段或圓半徑。")
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.enableHoldToShape)
+          .onChange(async (val) => {
+            this.plugin.settings.enableHoldToShape = val;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    // 7. SVG Storage Location
     new Setting(containerEl)
       .setName("SVG 圖檔存放位置")
-      .setDesc("選擇 ⌘+D 建立的幾何 SVG 檔案要存放在何處。")
+      .setDesc("預設隱藏於所屬筆記目錄下的 .math-flow/<筆記名>/，不會出現在 Obsidian 檔案列表中。")
       .addDropdown((dd) =>
         dd
+          .addOption("hidden-beside-note", "隱藏於所屬筆記底下（預設，不顯示於儲存庫）")
           .addOption("obsidian-default", "跟隨 Obsidian 預設附件設定")
           .addOption("custom", "指定子資料夾")
           .setValue(this.plugin.settings.svgFolderMode)

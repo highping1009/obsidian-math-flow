@@ -1,11 +1,13 @@
 import * as fs from "fs";
 import * as path from "path";
 import { App, TFile } from "obsidian";
+import { MathFlowSettings } from "../settings-types";
 import {
   GeometryScene,
   createEmptyScene,
   getPointById,
   parseSceneFromSvg,
+  resolveHiddenVaultRelativePath,
   serializeSceneToSvg
 } from "./model";
 import { OverlayState, TrackpadGeometryController } from "./trackpad-controller";
@@ -16,6 +18,7 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 export interface InlineSvgDeps {
   app: App;
   haptic: HapticBridge;
+  getSettings: () => MathFlowSettings;
 }
 
 class InteractiveSvgMount {
@@ -54,7 +57,7 @@ class InteractiveSvgMount {
 
     const hint = document.createElement("div");
     hint.className = "mf-geo-hint";
-    hint.textContent = "拖曳畫線/圓/塗抹擦除 · 輕點頂點鬆手連線 · 雙擊線切虛線 · Esc 離開";
+    hint.textContent = "拖曳畫線/圓（停頓成形微調）· 輕點頂點鬆手連線 · 右鍵/雙指輕點橡皮擦 · 雙擊線切虛線";
     wrapper.appendChild(hint);
 
     void this.loadAndBind(wrapper, svg);
@@ -94,7 +97,8 @@ class InteractiveSvgMount {
       },
       onRequestRenamePoint: (pt) => {
         this.openInlineRename(wrapper, pt.id, pt.x, pt.y, pt.label);
-      }
+      },
+      isHoldToShapeEnabled: () => this.deps.getSettings().enableHoldToShape
     });
     this.controller = controller;
     this.renderScene(scene);
@@ -109,8 +113,14 @@ class InteractiveSvgMount {
       };
     };
 
+    // Suppress native context menu on right-click / Mac two-finger tap so right-click opens Eraser!
+    svg.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+
     svg.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 && e.button !== 2) return;
       e.preventDefault();
       e.stopPropagation();
       wrapper.focus();
@@ -119,7 +129,7 @@ class InteractiveSvgMount {
       } catch {
         // synthetic events in tests may not have an active pointerId
       }
-      controller.onPointerDown(toLocal(e), e.pointerId);
+      controller.onPointerDown(toLocal(e), e.pointerId, e.button);
     });
 
     svg.addEventListener("pointermove", (e) => {
@@ -130,9 +140,9 @@ class InteractiveSvgMount {
     });
 
     svg.addEventListener("pointerup", (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 && e.button !== 2) return;
       e.stopPropagation();
-      controller.onPointerUp(toLocal(e));
+      controller.onPointerUp(toLocal(e), e.button);
     });
 
     // Zero Scroll Trap: never intercept wheel events!
@@ -206,30 +216,30 @@ class InteractiveSvgMount {
       while (diff <= -Math.PI) diff += Math.PI * 2;
       while (diff > Math.PI) diff -= Math.PI * 2;
 
-      const path = document.createElementNS(SVG_NS, "path");
+      const pathEl = document.createElementNS(SVG_NS, "path");
       if (mark.isRightAngle) {
         const s = 12;
         const u1x = Math.cos(a1) * s;
         const u1y = Math.sin(a1) * s;
         const u2x = Math.cos(a2) * s;
         const u2y = Math.sin(a2) * s;
-        path.setAttribute(
+        pathEl.setAttribute(
           "d",
           `M ${v.x + u1x} ${v.y + u1y} L ${v.x + u1x + u2x} ${v.y + u1y + u2y} L ${v.x + u2x} ${v.y + u2y}`
         );
       } else {
         const r = 18;
         const sweep = diff >= 0 ? 1 : 0;
-        path.setAttribute(
+        pathEl.setAttribute(
           "d",
           `M ${v.x + Math.cos(a1) * r} ${v.y + Math.sin(a1) * r} A ${r} ${r} 0 0 ${sweep} ${v.x + Math.cos(a1 + diff) * r} ${v.y + Math.sin(a1 + diff) * r}`
         );
       }
-      path.setAttribute("fill", "none");
-      path.setAttribute("stroke", "currentColor");
-      path.setAttribute("stroke-width", "1.35");
-      path.setAttribute("opacity", "0.85");
-      layer.appendChild(path);
+      pathEl.setAttribute("fill", "none");
+      pathEl.setAttribute("stroke", "currentColor");
+      pathEl.setAttribute("stroke-width", "1.35");
+      pathEl.setAttribute("opacity", "0.85");
+      layer.appendChild(pathEl);
     }
 
     for (const c of scene.circles) {
@@ -304,20 +314,63 @@ class InteractiveSvgMount {
     if (!layer) return;
     layer.replaceChildren();
 
+    // Freehand stroke preview
     if (overlay.strokePreview && overlay.strokePreview.length > 1) {
-      const path = document.createElementNS(SVG_NS, "path");
+      const pathEl = document.createElementNS(SVG_NS, "path");
       const d = overlay.strokePreview
         .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
         .join(" ");
-      path.setAttribute("d", d);
-      path.setAttribute("fill", "none");
-      path.setAttribute("stroke", "var(--interactive-accent)");
-      path.setAttribute("stroke-width", "1.6");
-      path.setAttribute("stroke-linecap", "round");
-      path.setAttribute("opacity", "0.75");
-      layer.appendChild(path);
+      pathEl.setAttribute("d", d);
+      pathEl.setAttribute("fill", "none");
+      pathEl.setAttribute("stroke", "var(--interactive-accent)");
+      pathEl.setAttribute("stroke-width", "1.6");
+      pathEl.setAttribute("stroke-linecap", "round");
+      pathEl.setAttribute("opacity", "0.75");
+      layer.appendChild(pathEl);
     }
 
+    // GoodNotes Hold-to-Shape live adjusting preview
+    if (overlay.adjustingShape) {
+      const shape = overlay.adjustingShape;
+      if (shape.kind === "segment") {
+        const line = document.createElementNS(SVG_NS, "line");
+        line.setAttribute("x1", String(shape.start.x));
+        line.setAttribute("y1", String(shape.start.y));
+        line.setAttribute("x2", String(shape.end.x));
+        line.setAttribute("y2", String(shape.end.y));
+        line.setAttribute("stroke", "var(--interactive-accent)");
+        line.setAttribute("stroke-width", "2");
+        line.setAttribute("stroke-linecap", "round");
+        layer.appendChild(line);
+
+        for (const p of [shape.start, shape.end]) {
+          const dot = document.createElementNS(SVG_NS, "circle");
+          dot.setAttribute("cx", String(p.x));
+          dot.setAttribute("cy", String(p.y));
+          dot.setAttribute("r", "3.5");
+          dot.setAttribute("fill", "var(--interactive-accent)");
+          layer.appendChild(dot);
+        }
+      } else {
+        const circle = document.createElementNS(SVG_NS, "circle");
+        circle.setAttribute("cx", String(shape.center.x));
+        circle.setAttribute("cy", String(shape.center.y));
+        circle.setAttribute("r", String(shape.radius));
+        circle.setAttribute("fill", "none");
+        circle.setAttribute("stroke", "var(--interactive-accent)");
+        circle.setAttribute("stroke-width", "2");
+        layer.appendChild(circle);
+
+        const centerDot = document.createElementNS(SVG_NS, "circle");
+        centerDot.setAttribute("cx", String(shape.center.x));
+        centerDot.setAttribute("cy", String(shape.center.y));
+        centerDot.setAttribute("r", "3.5");
+        centerDot.setAttribute("fill", "var(--interactive-accent)");
+        layer.appendChild(centerDot);
+      }
+    }
+
+    // Zero-pressure rubber band preview
     if (overlay.rubberBand) {
       const line = document.createElementNS(SVG_NS, "line");
       line.setAttribute("x1", String(overlay.rubberBand.from.x));
@@ -330,6 +383,20 @@ class InteractiveSvgMount {
       layer.appendChild(line);
     }
 
+    // Right-click / Two-finger-tap Eraser cursor ring
+    if (overlay.eraserCursor) {
+      const ring = document.createElementNS(SVG_NS, "circle");
+      ring.setAttribute("cx", String(overlay.eraserCursor.x));
+      ring.setAttribute("cy", String(overlay.eraserCursor.y));
+      ring.setAttribute("r", "9");
+      ring.setAttribute("fill", "color-mix(in srgb, var(--color-red, #e5534b) 14%, transparent)");
+      ring.setAttribute("stroke", "var(--color-red, #e5534b)");
+      ring.setAttribute("stroke-width", "1.5");
+      ring.setAttribute("stroke-dasharray", "3 2");
+      layer.appendChild(ring);
+    }
+
+    // Active snap ring & micro-label
     if (overlay.activeSnap && overlay.activeSnap.kind !== "none") {
       const ring = document.createElementNS(SVG_NS, "circle");
       ring.setAttribute("cx", String(overlay.activeSnap.x));
@@ -354,14 +421,12 @@ class InteractiveSvgMount {
   }
 
   private resolveSvgFile(): TFile | null {
-    // 1. Standard Obsidian metadataCache resolution
     const dest = this.deps.app.metadataCache.getFirstLinkpathDest(
       this.linkTarget,
       this.sourcePath
     );
     if (dest instanceof TFile) return dest;
 
-    // 2. Direct vault path or basename lookup (handles external `file:` notes referencing vault SVGs)
     const direct = this.deps.app.vault.getAbstractFileByPath(this.linkTarget);
     if (direct instanceof TFile) return direct;
 
@@ -370,14 +435,30 @@ class InteractiveSvgMount {
     return byName ?? null;
   }
 
+  private resolveHiddenAdapterPath(): string | null {
+    if (this.sourcePath.startsWith("file:")) return null;
+    if (!this.linkTarget.includes(".math-flow/")) return null;
+    return resolveHiddenVaultRelativePath(this.linkTarget, this.sourcePath);
+  }
+
   private resolveExternalDiskPath(): string | null {
     if (!this.sourcePath.startsWith("file:")) return null;
+    let decoded = this.linkTarget;
+    try {
+      decoded = decodeURIComponent(this.linkTarget);
+    } catch {
+      // ignore
+    }
     const realNotePath = this.sourcePath.replace(/^file:(\/\/)?/, "");
-    const candidate = path.resolve(path.dirname(realNotePath), this.linkTarget);
+    const candidate = path.resolve(path.dirname(realNotePath), decoded);
     return fs.existsSync(candidate) ? candidate : null;
   }
 
   private async readSvgContent(): Promise<string | null> {
+    const hiddenPath = this.resolveHiddenAdapterPath();
+    if (hiddenPath && (await this.deps.app.vault.adapter.exists(hiddenPath))) {
+      return await this.deps.app.vault.adapter.read(hiddenPath);
+    }
     const file = this.resolveSvgFile();
     if (file) return await this.deps.app.vault.read(file);
     const diskPath = this.resolveExternalDiskPath();
@@ -389,6 +470,15 @@ class InteractiveSvgMount {
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(async () => {
       const svgText = serializeSceneToSvg(scene);
+      const hiddenPath = this.resolveHiddenAdapterPath();
+      if (hiddenPath) {
+        const dir = hiddenPath.slice(0, hiddenPath.lastIndexOf("/"));
+        if (dir && !(await this.deps.app.vault.adapter.exists(dir))) {
+          await this.deps.app.vault.adapter.mkdir(dir);
+        }
+        await this.deps.app.vault.adapter.write(hiddenPath, svgText);
+        return;
+      }
       const file = this.resolveSvgFile();
       if (file) {
         await this.deps.app.vault.modify(file, svgText);
@@ -408,9 +498,9 @@ class InteractiveSvgMount {
 }
 
 /**
- * Seamlessly upgrades Obsidian's native `.internal-embed.image-embed[src*="math-fig-"]` elements
- * across Live Preview, Reading View, and Canvas cards into interactive, borderless SVG canvases.
- * Zero CodeMirror decoration collision with Obsidian's built-in embed engine!
+ * Seamlessly upgrades Obsidian's `math-fig-*.svg` embeds (both hidden `.math-flow/<note>/`
+ * Markdown images and legacy `![[math-fig-*.svg]]` embeds) across Live Preview, Reading View,
+ * and Canvas into interactive, borderless SVG canvases.
  */
 export class InlineSvgEmbedUpgrader {
   private observer: MutationObserver | null = null;
@@ -438,15 +528,14 @@ export class InlineSvgEmbedUpgrader {
   }
 
   scanContainer(root: HTMLElement): void {
-    // Match both resolved image-embed AND unresolved file-embed (e.g. external `file:` notes)
     const embedSelector = '.internal-embed[src*="math-fig-"]';
     if (root.matches?.(embedSelector)) {
       this.upgradeEmbed(root);
     }
     root.querySelectorAll<HTMLElement>(embedSelector).forEach((el) => this.upgradeEmbed(el));
 
-    // Also match standard Markdown image embeds `![](math-fig-*.svg)` used in external `file:` notes
-    const imgSelector = '.cm-content img[src*="math-fig-"], .markdown-preview-view img[src*="math-fig-"]';
+    const imgSelector =
+      '.cm-content img[src*="math-fig-"], .markdown-preview-view img[src*="math-fig-"]';
     if (root.matches?.(imgSelector)) {
       this.upgradeStandaloneImg(root as HTMLImageElement);
     }
@@ -455,36 +544,42 @@ export class InlineSvgEmbedUpgrader {
       .forEach((img) => this.upgradeStandaloneImg(img));
   }
 
+  private extractMathFigTarget(rawSrc: string): string | null {
+    // Prefer full `.math-flow/<note>/math-fig-*.svg` relative path if present
+    const hiddenMatch = rawSrc.match(/(\.math-flow\/[^?#"]+?math-fig-[^/?#"]+\.svg)/);
+    if (hiddenMatch) return hiddenMatch[1];
+    const simpleMatch = rawSrc.match(/(math-fig-[^/?#"]+\.svg)/);
+    return simpleMatch ? simpleMatch[1] : null;
+  }
+
   private upgradeEmbed(embedEl: HTMLElement): void {
     if (embedEl.dataset.mfUpgraded === "true") return;
-    const src = embedEl.getAttribute("src") ?? embedEl.getAttribute("alt") ?? "";
-    if (!src.includes("math-fig-") || !src.endsWith(".svg")) return;
+    const rawSrc = embedEl.getAttribute("src") ?? embedEl.getAttribute("alt") ?? "";
+    const target = this.extractMathFigTarget(rawSrc);
+    if (!target) return;
 
     embedEl.dataset.mfUpgraded = "true";
     embedEl.classList.remove("mod-empty-attachment", "is-unresolved");
     embedEl.classList.add("mf-geo-embed-host");
 
     const sourcePath = this.deps.app.workspace.getActiveFile()?.path ?? "";
-    const mount = new InteractiveSvgMount(src, sourcePath, this.deps);
+    const mount = new InteractiveSvgMount(target, sourcePath, this.deps);
     this.mounts.set(embedEl, mount);
 
     embedEl.replaceChildren(mount.wrapper);
   }
 
   private upgradeStandaloneImg(imgEl: HTMLImageElement): void {
+    if (imgEl.dataset.mfUpgraded === "true") return;
     if (imgEl.closest(".internal-embed") || imgEl.closest(".mf-geo-inline-wrapper")) return;
-    const parent = imgEl.parentElement;
-    if (!parent || parent.dataset.mfUpgraded === "true") return;
     const rawSrc = imgEl.getAttribute("src") ?? "";
-    const match = rawSrc.match(/(math-fig-[^/?#"]+\.svg)/);
-    if (!match) return;
+    const target = this.extractMathFigTarget(rawSrc);
+    if (!target) return;
 
-    parent.dataset.mfUpgraded = "true";
-    parent.classList.add("mf-geo-embed-host");
-
+    imgEl.dataset.mfUpgraded = "true";
     const sourcePath = this.deps.app.workspace.getActiveFile()?.path ?? "";
-    const mount = new InteractiveSvgMount(match[1], sourcePath, this.deps);
-    this.mounts.set(parent, mount);
+    const mount = new InteractiveSvgMount(target, sourcePath, this.deps);
+    this.mounts.set(mount.wrapper, mount);
 
     imgEl.replaceWith(mount.wrapper);
   }

@@ -57,7 +57,8 @@ export default class MathFlowPlugin extends Plugin {
     // Seamless in-place upgrade of math-fig-*.svg embeds across Live Preview, Reading View, and Canvas
     this.svgUpgrader = new InlineSvgEmbedUpgrader({
       app: this.app,
-      haptic: this.haptic
+      haptic: this.haptic,
+      getSettings: () => this.settings
     });
     this.svgUpgrader.attach();
 
@@ -140,17 +141,37 @@ export default class MathFlowPlugin extends Plugin {
     const filename = `math-fig-${Date.now().toString(36)}.svg`;
     const svgContent = serializeSceneToSvg(createEmptyScene(560, 280));
     const sourcePath = ctx.file?.path ?? "";
+    const noteBase = (ctx.file?.basename || "untitled").replace(/[\\/:*?"<>|]/g, "_");
 
     let embedSyntax: string;
 
-    // External Markdown file opened outside the vault (path starts with "file:")
+    // Case 1: External Markdown file opened outside the vault (path starts with "file:")
     if (sourcePath.startsWith("file:")) {
       const realNotePath = sourcePath.replace(/^file:(\/\/)?/, "");
       const noteDir = path.dirname(realNotePath);
-      const svgDiskPath = path.join(noteDir, filename);
-      fs.writeFileSync(svgDiskPath, svgContent, "utf8");
-      embedSyntax = `![](${filename})`;
+      const hiddenDir = path.join(noteDir, ".math-flow", noteBase);
+      fs.mkdirSync(hiddenDir, { recursive: true });
+      fs.writeFileSync(path.join(hiddenDir, filename), svgContent, "utf8");
+      const relUrl = `.math-flow/${encodeURIComponent(noteBase)}/${filename}`;
+      embedSyntax = `![](${relUrl})`;
+    } else if (this.settings.svgFolderMode === "hidden-beside-note") {
+      // Case 2 (Default): Hidden dot-folder directly under the owning note's directory
+      // Obsidian automatically hides dot-folders from File Explorer, Quick Switcher, and Graph View!
+      const slash = sourcePath.lastIndexOf("/");
+      const noteDir = slash === -1 ? "" : sourcePath.slice(0, slash);
+      const hiddenRelDir = `.math-flow/${noteBase}`;
+      const vaultHiddenDir = noteDir ? `${noteDir}/${hiddenRelDir}` : hiddenRelDir;
+      const vaultSvgPath = `${vaultHiddenDir}/${filename}`;
+
+      if (!(await this.app.vault.adapter.exists(vaultHiddenDir))) {
+        await this.app.vault.adapter.mkdir(vaultHiddenDir);
+      }
+      await this.app.vault.adapter.write(vaultSvgPath, svgContent);
+
+      const relUrl = `.math-flow/${encodeURIComponent(noteBase)}/${filename}`;
+      embedSyntax = `![](${relUrl})`;
     } else {
+      // Case 3: Visible Obsidian attachment or custom vault folder
       let targetPath = filename;
       if (this.settings.svgFolderMode === "custom") {
         const folder = this.settings.svgCustomFolder.replace(/^\/+|\/+$/g, "");

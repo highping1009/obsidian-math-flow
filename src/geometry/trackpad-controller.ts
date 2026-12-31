@@ -10,33 +10,49 @@ import { distToFiniteSegment, eraseObjectsAlongPath, recognizeStroke } from "./r
 import { SnapResult, dist, snapCursor } from "./snapper";
 import { HapticPattern } from "../native/haptic-bridge";
 
+export type AdjustingShape =
+  | { kind: "segment"; start: Vec2; startSnap: SnapResult; end: Vec2; endSnap: SnapResult }
+  | { kind: "circle"; center: Vec2; centerSnap: SnapResult; radius: number; radiusSnap?: SnapResult };
+
 export type ControllerMode =
   | { type: "idle" }
   | { type: "drawing_stroke"; points: Vec2[]; startSnap: SnapResult }
+  | { type: "adjusting_shape"; shape: AdjustingShape }
   | { type: "rubber_band"; startPointId: string; currentSnap: SnapResult }
-  | { type: "dragging_point"; pointId: string; moved: boolean; startPos: Vec2 };
+  | { type: "dragging_point"; pointId: string; moved: boolean; startPos: Vec2 }
+  | { type: "erasing"; sticky: boolean; moved: boolean; cursor: Vec2; prevPos: Vec2 };
 
 export interface TrackpadControllerCallbacks {
   onSceneChanged: (scene: GeometryScene) => void;
   onRenderOverlay: (overlay: OverlayState) => void;
   onHaptic: (pattern: HapticPattern) => void;
   onRequestRenamePoint: (point: GeoPoint) => void;
+  isHoldToShapeEnabled?: () => boolean;
 }
 
 export interface OverlayState {
   strokePreview?: Vec2[];
   rubberBand?: { from: Vec2; to: Vec2; snap: SnapResult };
+  adjustingShape?: AdjustingShape;
+  eraserCursor?: Vec2;
   activeSnap?: SnapResult;
 }
+
+const HOLD_DWELL_MS = 380;
+const HOLD_MOVE_EPSILON = 4.0;
+const HOLD_MIN_PATH_LEN = 22;
 
 /**
  * Pure Trackpad Zero-Modifier, Zero-Scroll-Trap Geometry State Machine:
  * 1. Blank tap -> create point
- * 2. Blank drag (press-drag or macOS Three-Finger Drag) -> one-stroke recognition (segment/circle/angle/erase)
- * 3. Existing point tap -> enter zero-pressure rubber-band line preview -> second tap commits segment
- * 4. Existing point drag -> smoothly move vertex
- * 5. Double-tap segment/circle -> toggle dashed auxiliary style
- * 6. Double-tap point -> rename point label
+ * 2. Blank drag -> one-stroke recognition (segment/circle/angle/erase)
+ *    + GoodNotes Hold-to-Shape: pause ~380ms mid-stroke to snap into exact line/circle with haptic pulse;
+ *      keep dragging while held to smoothly adjust endpoint / angle / circle radius!
+ * 3. Right-click / Two-finger tap -> Eraser mode (right-drag erases while held; two-finger tap toggles
+ *    zero-pressure glide eraser where sweeping over any element erases it immediately; tap/Esc exits)
+ * 4. Existing point tap -> zero-pressure rubber-band line preview -> second tap commits segment
+ * 5. Existing point drag -> smoothly move vertex
+ * 6. Double-tap segment/circle -> toggle dashed auxiliary style; double-tap point -> rename label
  * (Wheel / two-finger scroll is NEVER intercepted -> Zero Scroll Trap!)
  */
 export class TrackpadGeometryController {
@@ -45,6 +61,8 @@ export class TrackpadGeometryController {
   private lastTapPos: Vec2 = { x: -999, y: -999 };
   private lastSnapKey = "";
   private activePointerId: number | null = null;
+  private holdTimer: ReturnType<typeof setTimeout> | null = null;
+  private holdAnchorPos: Vec2 | null = null;
 
   constructor(
     public scene: GeometryScene,
@@ -55,7 +73,16 @@ export class TrackpadGeometryController {
     return this.mode;
   }
 
+  private clearHoldTimer(): void {
+    if (this.holdTimer) {
+      clearTimeout(this.holdTimer);
+      this.holdTimer = null;
+    }
+    this.holdAnchorPos = null;
+  }
+
   cancel(): void {
+    this.clearHoldTimer();
     if (this.mode.type !== "idle") {
       this.mode = { type: "idle" };
       this.activePointerId = null;
@@ -64,8 +91,42 @@ export class TrackpadGeometryController {
     }
   }
 
-  onPointerDown(pos: Vec2, pointerId = 1): void {
+  /**
+   * Handles pointerdown. `button === 2` (right-click / Mac trackpad two-finger click) opens the Eraser!
+   */
+  onPointerDown(pos: Vec2, pointerId = 1, button = 0): void {
+    this.clearHoldTimer();
     this.activePointerId = pointerId;
+
+    // --- Right-click / Two-finger tap -> Eraser ---
+    if (button === 2) {
+      if (this.mode.type === "erasing" && this.mode.sticky) {
+        // Second right-tap exits sticky eraser mode
+        this.cancel();
+        return;
+      }
+      this.mode = {
+        type: "erasing",
+        sticky: false,
+        moved: false,
+        cursor: { ...pos },
+        prevPos: { ...pos }
+      };
+      // Immediately erase if clicking directly on an element
+      if (eraseObjectsAlongPath(this.scene, [pos])) {
+        this.cb.onHaptic("generic");
+        this.cb.onSceneChanged(this.scene);
+      }
+      this.cb.onRenderOverlay({ eraserCursor: pos });
+      return;
+    }
+
+    // Left-click while in sticky eraser mode exits eraser cleanly
+    if (this.mode.type === "erasing" && this.mode.sticky) {
+      this.cancel();
+      return;
+    }
+
     const now = Date.now();
     const isDoubleTap = now - this.lastTapTime < 340 && dist(pos, this.lastTapPos) < 14;
     this.lastTapTime = now;
@@ -141,6 +202,64 @@ export class TrackpadGeometryController {
   }
 
   onPointerMove(pos: Vec2): void {
+    // --- Eraser sweep: erase any touched element immediately ---
+    if (this.mode.type === "erasing") {
+      if (dist(pos, this.mode.prevPos) >= 4) {
+        this.mode.moved = true;
+      }
+      const sweepPath = [this.mode.prevPos, pos];
+      this.mode.prevPos = { ...pos };
+      this.mode.cursor = { ...pos };
+      if (eraseObjectsAlongPath(this.scene, sweepPath)) {
+        this.cb.onHaptic("generic");
+        this.cb.onSceneChanged(this.scene);
+      }
+      this.cb.onRenderOverlay({ eraserCursor: pos });
+      return;
+    }
+
+    // --- GoodNotes Hold-to-Shape Live Adjustment ---
+    if (this.mode.type === "adjusting_shape") {
+      const shape = this.mode.shape;
+      if (shape.kind === "segment") {
+        const endSnap = snapCursor(this.scene, pos, {
+          anchor: shape.start,
+          excludePointId: shape.startSnap.pointId
+        });
+        shape.end = { x: endSnap.x, y: endSnap.y };
+        shape.endSnap = endSnap;
+        if (endSnap.kind !== "none" && endSnap.targetKey !== this.lastSnapKey) {
+          this.lastSnapKey = endSnap.targetKey;
+          this.cb.onHaptic("alignment");
+        } else if (endSnap.kind === "none") {
+          this.lastSnapKey = "";
+        }
+        this.cb.onRenderOverlay({
+          adjustingShape: shape,
+          activeSnap: endSnap.kind !== "none" ? endSnap : undefined
+        });
+      } else {
+        // Circle radius adjustment: snap circumference onto any existing vertex if cursor is close!
+        const radSnap = snapCursor(this.scene, pos, {
+          excludePointId: shape.centerSnap.pointId
+        });
+        const target = radSnap.kind === "point" ? radSnap : pos;
+        shape.radius = Math.max(12, dist(shape.center, target));
+        shape.radiusSnap = radSnap.kind === "point" ? radSnap : undefined;
+        if (radSnap.kind === "point" && radSnap.targetKey !== this.lastSnapKey) {
+          this.lastSnapKey = radSnap.targetKey;
+          this.cb.onHaptic("alignment");
+        } else if (radSnap.kind !== "point") {
+          this.lastSnapKey = "";
+        }
+        this.cb.onRenderOverlay({
+          adjustingShape: shape,
+          activeSnap: radSnap.kind === "point" ? radSnap : undefined
+        });
+      }
+      return;
+    }
+
     if (this.mode.type === "rubber_band") {
       const startPt = getPointById(this.scene, this.mode.startPointId);
       if (!startPt) {
@@ -172,7 +291,6 @@ export class TrackpadGeometryController {
       if (this.mode.moved) {
         const pt = getPointById(this.scene, this.mode.pointId);
         if (pt) {
-          // Light horizontal/vertical alignment snap to other points while dragging
           let nx = pos.x;
           let ny = pos.y;
           let snapKey = "";
@@ -208,16 +326,128 @@ export class TrackpadGeometryController {
         pts.push({ x: pos.x, y: pos.y });
         this.cb.onRenderOverlay({ strokePreview: pts });
       }
+      this.armHoldToShapeTimer(pos);
     }
   }
 
-  onPointerUp(pos: Vec2): void {
+  /**
+   * Arms/resets the GoodNotes-style dwell timer while drawing a stroke.
+   * When the pointer pauses within HOLD_MOVE_EPSILON for HOLD_DWELL_MS, snaps the stroke
+   * into an exact line segment or circle with haptic feedback and enters live adjustment mode!
+   */
+  private armHoldToShapeTimer(pos: Vec2): void {
+    const enabled = this.cb.isHoldToShapeEnabled ? this.cb.isHoldToShapeEnabled() : true;
+    if (!enabled) return;
+
+    if (this.holdAnchorPos && dist(this.holdAnchorPos, pos) <= HOLD_MOVE_EPSILON && this.holdTimer) {
+      // Still dwelling near the same anchor -> let the existing timer fire!
+      return;
+    }
+
+    this.clearHoldTimer();
+    this.holdAnchorPos = { ...pos };
+    this.holdTimer = setTimeout(() => {
+      this.holdTimer = null;
+      this.trySnapHeldStroke();
+    }, HOLD_DWELL_MS);
+  }
+
+  private trySnapHeldStroke(): void {
+    if (this.mode.type !== "drawing_stroke") return;
+    const { points, startSnap } = this.mode;
+    if (points.length < 3) return;
+
+    let pathLen = 0;
+    for (let i = 1; i < points.length; i++) pathLen += dist(points[i - 1], points[i]);
+    if (pathLen < HOLD_MIN_PATH_LEN) return;
+
+    const recognized = recognizeStroke(points, this.scene);
+    if (!recognized) return;
+
+    if (recognized.kind === "segment") {
+      const s1 = startSnap.kind !== "none" ? startSnap : snapCursor(this.scene, recognized.start);
+      const s2 = snapCursor(this.scene, recognized.end, {
+        anchor: s1,
+        excludePointId: s1.pointId
+      });
+      const shape: AdjustingShape = {
+        kind: "segment",
+        start: { x: s1.x, y: s1.y },
+        startSnap: s1,
+        end: { x: s2.x, y: s2.y },
+        endSnap: s2
+      };
+      this.mode = { type: "adjusting_shape", shape };
+      this.cb.onHaptic("alignment");
+      this.cb.onRenderOverlay({
+        adjustingShape: shape,
+        activeSnap: s2.kind !== "none" ? s2 : undefined
+      });
+    } else if (recognized.kind === "circle") {
+      const cSnap = snapCursor(this.scene, { x: recognized.cx, y: recognized.cy });
+      const shape: AdjustingShape = {
+        kind: "circle",
+        center: { x: cSnap.x, y: cSnap.y },
+        centerSnap: cSnap,
+        radius: Math.max(12, Math.round(recognized.radius * 10) / 10)
+      };
+      this.mode = { type: "adjusting_shape", shape };
+      this.cb.onHaptic("alignment");
+      this.cb.onRenderOverlay({
+        adjustingShape: shape,
+        activeSnap: cSnap.kind !== "none" ? cSnap : undefined
+      });
+    }
+  }
+
+  onPointerUp(pos: Vec2, button = 0): void {
+    this.clearHoldTimer();
     this.activePointerId = null;
+
+    // Right-button release:
+    // - If user dragged while holding right-click -> exit erasing mode immediately.
+    // - If user did a quick two-finger tap (no movement) -> stay in Sticky Glide Eraser mode!
+    if (this.mode.type === "erasing" && button === 2) {
+      if (this.mode.moved) {
+        this.mode = { type: "idle" };
+        this.cb.onRenderOverlay({});
+      } else {
+        this.mode.sticky = true;
+        this.cb.onRenderOverlay({ eraserCursor: pos });
+      }
+      return;
+    }
+
+    // Commit GoodNotes-adjusted shape!
+    if (this.mode.type === "adjusting_shape") {
+      const shape = this.mode.shape;
+      this.mode = { type: "idle" };
+      this.lastSnapKey = "";
+      this.cb.onRenderOverlay({});
+
+      if (shape.kind === "segment") {
+        const p1 = this.resolveOrCreatePoint(shape.startSnap);
+        const p2 = this.resolveOrCreatePoint(shape.endSnap);
+        if (p1.id !== p2.id) {
+          this.addSegmentUnique(p1.id, p2.id, false);
+          this.cb.onSceneChanged(this.scene);
+        }
+      } else if (shape.kind === "circle") {
+        const centerPt = this.resolveOrCreatePoint(shape.centerSnap, true);
+        this.scene.circles.push({
+          id: genGeoId("cir"),
+          centerId: centerPt.id,
+          radius: Math.round(shape.radius * 10) / 10,
+          dashed: false
+        });
+        this.cb.onSceneChanged(this.scene);
+      }
+      return;
+    }
 
     if (this.mode.type === "dragging_point") {
       const { pointId, moved } = this.mode;
       if (!moved) {
-        // Short tap on an existing point -> enter zero-pressure rubber-band line preview!
         const pt = getPointById(this.scene, pointId);
         if (pt) {
           this.mode = {

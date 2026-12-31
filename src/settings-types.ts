@@ -1,12 +1,13 @@
 export type ConversionMode = "off" | "auto" | "aggressive";
 export type CalcFormat = "fraction" | "decimal";
-export type SvgFolderMode = "obsidian-default" | "custom";
+export type SvgFolderMode = "hidden-beside-note" | "obsidian-default" | "custom";
 
 export interface MathFlowSettings {
   conversionMode: ConversionMode;
   showConvertibleUnderline: boolean;
   customAliases: string;
   enableAdaptiveLearning: boolean;
+  enableHoldToShape: boolean;
   svgFolderMode: SvgFolderMode;
   svgCustomFolder: string;
   enableHaptics: boolean;
@@ -19,7 +20,8 @@ export const DEFAULT_SETTINGS: MathFlowSettings = {
   showConvertibleUnderline: true,
   customAliases: "",
   enableAdaptiveLearning: true,
-  svgFolderMode: "obsidian-default",
+  enableHoldToShape: true,
+  svgFolderMode: "hidden-beside-note",
   svgCustomFolder: "assets/math-figures",
   enableHaptics: true,
   enableInlineCalc: true,

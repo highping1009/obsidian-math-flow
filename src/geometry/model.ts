@@ -54,6 +54,26 @@ export function createEmptyScene(width = 560, height = 280): GeometryScene {
   };
 }
 
+/**
+ * Resolves a relative hidden SVG link like `.math-flow/NoteName/math-fig-abc.svg`
+ * against `sourcePath` (e.g. `Folder/NoteName.md` -> `Folder/.math-flow/NoteName/math-fig-abc.svg`).
+ */
+export function resolveHiddenVaultRelativePath(linkTarget: string, sourcePath: string): string {
+  let decoded = linkTarget;
+  try {
+    decoded = decodeURIComponent(linkTarget);
+  } catch {
+    // keep raw if malformed percent-encoding
+  }
+  const cleanLink = decoded.replace(/^\.\//, "");
+  if (!sourcePath || sourcePath.startsWith("file:")) return cleanLink;
+  const slash = sourcePath.lastIndexOf("/");
+  if (slash === -1) return cleanLink;
+  const dir = sourcePath.slice(0, slash);
+  if (cleanLink.startsWith(`${dir}/`)) return cleanLink;
+  return `${dir}/${cleanLink}`;
+}
+
 let idCounter = 1;
 export function genGeoId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${(idCounter++).toString(36)}`;

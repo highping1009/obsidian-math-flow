@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   createEmptyScene,
   parseSceneFromSvg,
+  resolveHiddenVaultRelativePath,
   serializeSceneToSvg
 } from "../src/geometry/model";
 import { recognizeStroke } from "../src/geometry/recognizer";
@@ -152,6 +153,119 @@ describe("In-Document SVG Geometry Engine", () => {
     ctrl.onPointerDown({ x: 258, y: 101 });
     expect(scene.segments.length).toBe(1);
     expect(ctrl.getMode().type).toBe("idle");
+  });
+
+  it("supports right-click drag eraser and two-finger-tap sticky glide eraser", () => {
+    const scene = createEmptyScene();
+    scene.points.push(
+      { id: "p1", x: 50, y: 100, label: "A" },
+      { id: "p2", x: 200, y: 100, label: "B" },
+      { id: "p3", x: 50, y: 180, label: "C" },
+      { id: "p4", x: 200, y: 180, label: "D" }
+    );
+    scene.segments.push(
+      { id: "s1", p1Id: "p1", p2Id: "p2", dashed: false },
+      { id: "s2", p1Id: "p3", p2Id: "p4", dashed: false }
+    );
+
+    const haptics: string[] = [];
+    const ctrl = new TrackpadGeometryController(scene, {
+      onSceneChanged: () => {},
+      onRenderOverlay: () => {},
+      onHaptic: (p) => haptics.push(p),
+      onRequestRenamePoint: () => {}
+    });
+
+    // 1. Right-click drag across segment s1 -> erases s1 on contact, releases back to idle
+    ctrl.onPointerDown({ x: 120, y: 80 }, 1, 2);
+    ctrl.onPointerMove({ x: 120, y: 102 });
+    expect(scene.segments.length).toBe(1);
+    expect(haptics).toContain("generic");
+    ctrl.onPointerUp({ x: 120, y: 115 }, 2);
+    expect(ctrl.getMode().type).toBe("idle");
+
+    // 2. Quick two-finger tap (right-click without moving) -> Sticky Glide Eraser!
+    ctrl.onPointerDown({ x: 120, y: 140 }, 1, 2);
+    ctrl.onPointerUp({ x: 120, y: 140 }, 2);
+    expect(ctrl.getMode().type).toBe("erasing");
+
+    // Glide with zero pressure across s2 -> erases s2 immediately
+    ctrl.onPointerMove({ x: 120, y: 180 });
+    expect(scene.segments.length).toBe(0);
+
+    // Left-click exits sticky eraser
+    ctrl.onPointerDown({ x: 10, y: 10 }, 1, 0);
+    expect(ctrl.getMode().type).toBe("idle");
+  });
+
+  it("supports GoodNotes hold-to-shape with haptic pulse and live radius/endpoint adjustment", async () => {
+    const scene = createEmptyScene();
+    const haptics: string[] = [];
+    let holdEnabled = true;
+
+    const ctrl = new TrackpadGeometryController(scene, {
+      onSceneChanged: () => {},
+      onRenderOverlay: () => {},
+      onHaptic: (p) => haptics.push(p),
+      onRequestRenamePoint: () => {},
+      isHoldToShapeEnabled: () => holdEnabled
+    });
+
+    // Draw a straight stroke from (60, 100) to (180, 102) and HOLD still > 380ms
+    ctrl.onPointerDown({ x: 60, y: 100 }, 1, 0);
+    for (let i = 1; i <= 10; i++) {
+      ctrl.onPointerMove({ x: 60 + i * 12, y: 100 + i * 0.2 });
+    }
+    await new Promise((r) => setTimeout(r, 430));
+
+    // Automatically snapped into adjusting_shape with alignment haptic!
+    expect(ctrl.getMode().type).toBe("adjusting_shape");
+    expect(haptics).toContain("alignment");
+
+    // Continue moving while held to adjust endpoint to (240, 160), then release!
+    ctrl.onPointerMove({ x: 240, y: 160 });
+    ctrl.onPointerUp({ x: 240, y: 160 }, 0);
+    expect(scene.segments.length).toBe(1);
+    const endPt = scene.points[1];
+    expect(endPt.x).toBeCloseTo(240, 0);
+    expect(endPt.y).toBeCloseTo(160, 0);
+
+    // Draw a circle and hold still -> snaps to circle, then drag outward to enlarge radius!
+    const N = 36;
+    for (let i = 0; i <= N; i++) {
+      const a = (i / N) * Math.PI * 2;
+      const pt = { x: 260 + Math.cos(a) * 40, y: 140 + Math.sin(a) * 40 };
+      if (i === 0) ctrl.onPointerDown(pt, 1, 0);
+      else ctrl.onPointerMove(pt);
+    }
+    await new Promise((r) => setTimeout(r, 430));
+    expect(ctrl.getMode().type).toBe("adjusting_shape");
+    // Drag outward to radius ~80
+    ctrl.onPointerMove({ x: 340, y: 140 });
+    ctrl.onPointerUp({ x: 340, y: 140 }, 0);
+    expect(scene.circles.length).toBe(1);
+    expect(scene.circles[0].radius).toBeCloseTo(80, 0);
+
+    // When disabled via setting, holding still stays in drawing_stroke
+    holdEnabled = false;
+    ctrl.onPointerDown({ x: 20, y: 20 }, 1, 0);
+    ctrl.onPointerMove({ x: 100, y: 20 });
+    await new Promise((r) => setTimeout(r, 430));
+    expect(ctrl.getMode().type).toBe("drawing_stroke");
+    ctrl.cancel();
+  });
+
+  it("resolves hidden per-note .math-flow SVG paths cleanly beneath the owning note", () => {
+    expect(
+      resolveHiddenVaultRelativePath(
+        ".math-flow/%E5%B9%BE%E4%BD%95%E9%A1%8C/math-fig-abc.svg",
+        "數奧/幾何題.md"
+      )
+    ).toBe("數奧/.math-flow/幾何題/math-fig-abc.svg");
+
+    expect(
+      resolveHiddenVaultRelativePath(".math-flow/Note1/math-fig-1.svg", "Note1.md")
+    ).toBe(".math-flow/Note1/math-fig-1.svg");
   });
 });
 
