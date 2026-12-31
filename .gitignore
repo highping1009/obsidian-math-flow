@@ -1,7 +1,7 @@
 node_modules/
-main.js
-haptic-helper
-haptic-helper.swift
+/main.js
+/haptic-helper
+/haptic-helper.swift
 .DS_Store
 *.log
 coverage/
