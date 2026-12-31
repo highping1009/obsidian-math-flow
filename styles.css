@@ -260,6 +260,14 @@
 }
 
 /* --- 4. Borderless Transparent In-Document SVG Geometry Canvas --- */
+.mf-geo-embed-host {
+  background: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+  cursor: default !important;
+}
+
 .mf-geo-inline-wrapper {
   position: relative;
   display: block;

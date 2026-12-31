@@ -1,3 +1,4 @@
+import * as fs from "fs";
 import * as path from "path";
 import { EditorView } from "@codemirror/view";
 import { Editor, FileSystemAdapter, MarkdownFileInfo, MarkdownView, Notice, Plugin, finishRenderMath, renderMath } from "obsidian";
@@ -140,25 +141,38 @@ export default class MathFlowPlugin extends Plugin {
     const svgContent = serializeSceneToSvg(createEmptyScene(560, 280));
     const sourcePath = ctx.file?.path ?? "";
 
-    let targetPath = filename;
-    if (this.settings.svgFolderMode === "custom") {
-      const folder = this.settings.svgCustomFolder.replace(/^\/+|\/+$/g, "");
-      if (folder) {
-        if (!this.app.vault.getAbstractFileByPath(folder)) {
-          await this.app.vault.createFolder(folder);
-        }
-        targetPath = `${folder}/${filename}`;
-      }
-    } else if (typeof this.app.fileManager.getAvailablePathForAttachment === "function") {
-      targetPath = await this.app.fileManager.getAvailablePathForAttachment(filename, sourcePath);
-    }
+    let embedSyntax: string;
 
-    await this.app.vault.create(targetPath, svgContent);
+    // External Markdown file opened outside the vault (path starts with "file:")
+    if (sourcePath.startsWith("file:")) {
+      const realNotePath = sourcePath.replace(/^file:(\/\/)?/, "");
+      const noteDir = path.dirname(realNotePath);
+      const svgDiskPath = path.join(noteDir, filename);
+      fs.writeFileSync(svgDiskPath, svgContent, "utf8");
+      embedSyntax = `![](${filename})`;
+    } else {
+      let targetPath = filename;
+      if (this.settings.svgFolderMode === "custom") {
+        const folder = this.settings.svgCustomFolder.replace(/^\/+|\/+$/g, "");
+        if (folder) {
+          if (!this.app.vault.getAbstractFileByPath(folder)) {
+            await this.app.vault.createFolder(folder);
+          }
+          targetPath = `${folder}/${filename}`;
+        }
+      } else if (typeof this.app.fileManager.getAvailablePathForAttachment === "function") {
+        targetPath = await this.app.fileManager.getAvailablePathForAttachment(filename, sourcePath);
+      }
+
+      const created = await this.app.vault.create(targetPath, svgContent);
+      const link = this.app.fileManager.generateMarkdownLink(created, sourcePath);
+      embedSyntax = link.startsWith("!") ? link : `!${link}`;
+    }
 
     const cursor = editor.getCursor();
     const currentLine = editor.getLine(cursor.line);
     const prefix = currentLine.trim().length > 0 ? "\n" : "";
-    const embed = `${prefix}![[${filename}]]\n`;
+    const embed = `${prefix}${embedSyntax}\n`;
     editor.replaceRange(embed, cursor);
 
     // Move cursor to the empty line below the embed so Live Preview immediately renders the interactive SVG

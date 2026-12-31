@@ -1,6 +1,6 @@
 {
   "name": "obsidian-math-flow",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Minimalist macOS-first math problem-solving plugin for Obsidian: zero-dollar IME-like LaTeX conversion, in-document SVG geometry with trackpad haptics, exact inline arithmetic, and native Canvas proof synthesis.",
   "main": "main.js",
   "scripts": {

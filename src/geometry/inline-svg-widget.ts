@@ -1,3 +1,5 @@
+import * as fs from "fs";
+import * as path from "path";
 import { App, TFile } from "obsidian";
 import {
   GeometryScene,
@@ -59,16 +61,15 @@ class InteractiveSvgMount {
   }
 
   private async loadAndBind(wrapper: HTMLDivElement, svg: SVGSVGElement): Promise<void> {
-    const file = this.resolveSvgFile();
     let scene = createEmptyScene();
-    if (file) {
-      try {
-        const content = await this.deps.app.vault.read(file);
+    try {
+      const content = await this.readSvgContent();
+      if (content) {
         const parsed = parseSceneFromSvg(content);
         if (parsed) scene = parsed;
-      } catch {
-        // fallback to empty scene
       }
+    } catch {
+      // fallback to empty scene
     }
 
     svg.setAttribute("viewBox", `0 0 ${scene.width} ${scene.height}`);
@@ -353,20 +354,50 @@ class InteractiveSvgMount {
   }
 
   private resolveSvgFile(): TFile | null {
+    // 1. Standard Obsidian metadataCache resolution
     const dest = this.deps.app.metadataCache.getFirstLinkpathDest(
       this.linkTarget,
       this.sourcePath
     );
-    return dest instanceof TFile ? dest : null;
+    if (dest instanceof TFile) return dest;
+
+    // 2. Direct vault path or basename lookup (handles external `file:` notes referencing vault SVGs)
+    const direct = this.deps.app.vault.getAbstractFileByPath(this.linkTarget);
+    if (direct instanceof TFile) return direct;
+
+    const base = path.basename(this.linkTarget);
+    const byName = this.deps.app.vault.getFiles().find((f) => f.name === base);
+    return byName ?? null;
+  }
+
+  private resolveExternalDiskPath(): string | null {
+    if (!this.sourcePath.startsWith("file:")) return null;
+    const realNotePath = this.sourcePath.replace(/^file:(\/\/)?/, "");
+    const candidate = path.resolve(path.dirname(realNotePath), this.linkTarget);
+    return fs.existsSync(candidate) ? candidate : null;
+  }
+
+  private async readSvgContent(): Promise<string | null> {
+    const file = this.resolveSvgFile();
+    if (file) return await this.deps.app.vault.read(file);
+    const diskPath = this.resolveExternalDiskPath();
+    if (diskPath) return fs.readFileSync(diskPath, "utf8");
+    return null;
   }
 
   private scheduleSave(scene: GeometryScene): void {
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(async () => {
-      const file = this.resolveSvgFile();
-      if (!file) return;
       const svgText = serializeSceneToSvg(scene);
-      await this.deps.app.vault.modify(file, svgText);
+      const file = this.resolveSvgFile();
+      if (file) {
+        await this.deps.app.vault.modify(file, svgText);
+        return;
+      }
+      const diskPath = this.resolveExternalDiskPath();
+      if (diskPath) {
+        fs.writeFileSync(diskPath, svgText, "utf8");
+      }
     }, 180);
   }
 
@@ -407,12 +438,21 @@ export class InlineSvgEmbedUpgrader {
   }
 
   scanContainer(root: HTMLElement): void {
-    const selector = '.internal-embed.image-embed[src*="math-fig-"]';
-    if (root.matches?.(selector)) {
+    // Match both resolved image-embed AND unresolved file-embed (e.g. external `file:` notes)
+    const embedSelector = '.internal-embed[src*="math-fig-"]';
+    if (root.matches?.(embedSelector)) {
       this.upgradeEmbed(root);
     }
-    const embeds = root.querySelectorAll<HTMLElement>(selector);
-    embeds.forEach((el) => this.upgradeEmbed(el));
+    root.querySelectorAll<HTMLElement>(embedSelector).forEach((el) => this.upgradeEmbed(el));
+
+    // Also match standard Markdown image embeds `![](math-fig-*.svg)` used in external `file:` notes
+    const imgSelector = '.cm-content img[src*="math-fig-"], .markdown-preview-view img[src*="math-fig-"]';
+    if (root.matches?.(imgSelector)) {
+      this.upgradeStandaloneImg(root as HTMLImageElement);
+    }
+    root
+      .querySelectorAll<HTMLImageElement>(imgSelector)
+      .forEach((img) => this.upgradeStandaloneImg(img));
   }
 
   private upgradeEmbed(embedEl: HTMLElement): void {
@@ -421,14 +461,32 @@ export class InlineSvgEmbedUpgrader {
     if (!src.includes("math-fig-") || !src.endsWith(".svg")) return;
 
     embedEl.dataset.mfUpgraded = "true";
+    embedEl.classList.remove("mod-empty-attachment", "is-unresolved");
     embedEl.classList.add("mf-geo-embed-host");
 
     const sourcePath = this.deps.app.workspace.getActiveFile()?.path ?? "";
     const mount = new InteractiveSvgMount(src, sourcePath, this.deps);
     this.mounts.set(embedEl, mount);
 
-    // Hide Obsidian's static <img> wrapper and mount the live interactive SVG in its place
     embedEl.replaceChildren(mount.wrapper);
+  }
+
+  private upgradeStandaloneImg(imgEl: HTMLImageElement): void {
+    if (imgEl.closest(".internal-embed") || imgEl.closest(".mf-geo-inline-wrapper")) return;
+    const parent = imgEl.parentElement;
+    if (!parent || parent.dataset.mfUpgraded === "true") return;
+    const rawSrc = imgEl.getAttribute("src") ?? "";
+    const match = rawSrc.match(/(math-fig-[^/?#"]+\.svg)/);
+    if (!match) return;
+
+    parent.dataset.mfUpgraded = "true";
+    parent.classList.add("mf-geo-embed-host");
+
+    const sourcePath = this.deps.app.workspace.getActiveFile()?.path ?? "";
+    const mount = new InteractiveSvgMount(match[1], sourcePath, this.deps);
+    this.mounts.set(parent, mount);
+
+    imgEl.replaceWith(mount.wrapper);
   }
 
   private cleanupRemoved(node: HTMLElement): void {
