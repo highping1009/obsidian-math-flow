@@ -1,5 +1,3 @@
-import { Extension, RangeSetBuilder } from "@codemirror/state";
-import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate, WidgetType } from "@codemirror/view";
 import { App, TFile } from "obsidian";
 import {
   GeometryScene,
@@ -11,7 +9,6 @@ import {
 import { OverlayState, TrackpadGeometryController } from "./trackpad-controller";
 import { HapticBridge } from "../native/haptic-bridge";
 
-const SVG_EMBED_RE = /^!\[\[([^\]]+\.svg)\]\]$/;
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 export interface InlineSvgDeps {
@@ -19,38 +16,28 @@ export interface InlineSvgDeps {
   haptic: HapticBridge;
 }
 
-class InlineGeometryWidget extends WidgetType {
+class InteractiveSvgMount {
   private controller: TrackpadGeometryController | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
-  private svgEl: SVGSVGElement | null = null;
   private baseLayer: SVGGElement | null = null;
   private overlayLayer: SVGGElement | null = null;
-  private containerEl: HTMLDivElement | null = null;
+  readonly wrapper: HTMLDivElement;
 
   constructor(
-    readonly linkTarget: string,
-    readonly sourcePath: string,
-    readonly deps: InlineSvgDeps
+    private readonly linkTarget: string,
+    private readonly sourcePath: string,
+    private readonly deps: InlineSvgDeps
   ) {
-    super();
-  }
-
-  eq(other: InlineGeometryWidget): boolean {
-    return this.linkTarget === other.linkTarget && this.sourcePath === other.sourcePath;
-  }
-
-  toDOM(): HTMLElement {
     const wrapper = document.createElement("div");
     wrapper.className = "mf-geo-inline-wrapper";
     wrapper.tabIndex = 0;
-    this.containerEl = wrapper;
+    this.wrapper = wrapper;
 
     const svg = document.createElementNS(SVG_NS, "svg");
     svg.setAttribute("class", "mf-geo-canvas");
     svg.setAttribute("viewBox", "0 0 560 280");
     svg.setAttribute("width", "560");
     svg.setAttribute("height", "280");
-    this.svgEl = svg;
 
     const baseLayer = document.createElementNS(SVG_NS, "g");
     baseLayer.setAttribute("class", "mf-geo-base-layer");
@@ -63,23 +50,25 @@ class InlineGeometryWidget extends WidgetType {
     svg.appendChild(overlayLayer);
     wrapper.appendChild(svg);
 
-    // Subtle hover-only hint strip (zero toolbar clutter)
     const hint = document.createElement("div");
     hint.className = "mf-geo-hint";
     hint.textContent = "拖曳畫線/圓/塗抹擦除 · 輕點頂點鬆手連線 · 雙擊線切虛線 · Esc 離開";
     wrapper.appendChild(hint);
 
-    this.loadAndBind(wrapper, svg);
-    return wrapper;
+    void this.loadAndBind(wrapper, svg);
   }
 
   private async loadAndBind(wrapper: HTMLDivElement, svg: SVGSVGElement): Promise<void> {
     const file = this.resolveSvgFile();
     let scene = createEmptyScene();
     if (file) {
-      const content = await this.deps.app.vault.read(file);
-      const parsed = parseSceneFromSvg(content);
-      if (parsed) scene = parsed;
+      try {
+        const content = await this.deps.app.vault.read(file);
+        const parsed = parseSceneFromSvg(content);
+        if (parsed) scene = parsed;
+      } catch {
+        // fallback to empty scene
+      }
     }
 
     svg.setAttribute("viewBox", `0 0 ${scene.width} ${scene.height}`);
@@ -97,7 +86,6 @@ class InlineGeometryWidget extends WidgetType {
       onHaptic: (pattern) => {
         const fired = this.deps.haptic.pulse(pattern);
         if (!fired) {
-          // Visual fallback snap pulse on non-macOS or when helper is unavailable
           wrapper.classList.remove("mf-geo-snap-pulse");
           void wrapper.offsetWidth;
           wrapper.classList.add("mf-geo-snap-pulse");
@@ -122,16 +110,19 @@ class InlineGeometryWidget extends WidgetType {
 
     svg.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
+      e.preventDefault();
       e.stopPropagation();
       wrapper.focus();
-      svg.setPointerCapture?.(e.pointerId);
+      try {
+        svg.setPointerCapture?.(e.pointerId);
+      } catch {
+        // synthetic events in tests may not have an active pointerId
+      }
       controller.onPointerDown(toLocal(e), e.pointerId);
     });
 
     svg.addEventListener("pointermove", (e) => {
-      if (
-        controller.getMode().type !== "idle"
-      ) {
+      if (controller.getMode().type !== "idle") {
         e.stopPropagation();
         controller.onPointerMove(toLocal(e));
       }
@@ -164,8 +155,7 @@ class InlineGeometryWidget extends WidgetType {
     y: number,
     currentLabel: string
   ): void {
-    const existing = wrapper.querySelector(".mf-geo-rename-input");
-    existing?.remove();
+    wrapper.querySelector(".mf-geo-rename-input")?.remove();
 
     const input = document.createElement("input");
     input.type = "text";
@@ -204,7 +194,6 @@ class InlineGeometryWidget extends WidgetType {
     if (!layer) return;
     layer.replaceChildren();
 
-    // Render angle marks
     for (const mark of scene.angles) {
       const v = getPointById(scene, mark.vertexId);
       const p1 = getPointById(scene, mark.p1Id);
@@ -242,7 +231,6 @@ class InlineGeometryWidget extends WidgetType {
       layer.appendChild(path);
     }
 
-    // Render circles
     for (const c of scene.circles) {
       const center = getPointById(scene, c.centerId);
       if (!center) continue;
@@ -260,7 +248,6 @@ class InlineGeometryWidget extends WidgetType {
       layer.appendChild(el);
     }
 
-    // Render segments
     for (const seg of scene.segments) {
       const p1 = getPointById(scene, seg.p1Id);
       const p2 = getPointById(scene, seg.p2Id);
@@ -280,7 +267,6 @@ class InlineGeometryWidget extends WidgetType {
       layer.appendChild(line);
     }
 
-    // Render points + labels
     for (const pt of scene.points) {
       const dot = document.createElementNS(SVG_NS, "circle");
       dot.setAttribute("cx", String(pt.x));
@@ -384,12 +370,6 @@ class InlineGeometryWidget extends WidgetType {
     }, 180);
   }
 
-  ignoreEvent(event: Event): boolean {
-    // Allow wheel events to bubble naturally to Obsidian (Zero Scroll Trap!)
-    if (event.type === "wheel") return false;
-    return true;
-  }
-
   destroy(): void {
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.controller?.cancel();
@@ -397,55 +377,75 @@ class InlineGeometryWidget extends WidgetType {
 }
 
 /**
- * CodeMirror 6 Live Preview extension that turns `![[math-fig-*.svg]]` embeds
- * into interactive, borderless, transparent inline geometry canvases.
+ * Seamlessly upgrades Obsidian's native `.internal-embed.image-embed[src*="math-fig-"]` elements
+ * across Live Preview, Reading View, and Canvas cards into interactive, borderless SVG canvases.
+ * Zero CodeMirror decoration collision with Obsidian's built-in embed engine!
  */
-export function createInlineSvgExtension(deps: InlineSvgDeps): Extension {
-  return ViewPlugin.fromClass(
-    class {
-      decorations: DecorationSet;
+export class InlineSvgEmbedUpgrader {
+  private observer: MutationObserver | null = null;
+  private mounts = new Map<HTMLElement, InteractiveSvgMount>();
 
-      constructor(view: EditorView) {
-        this.decorations = this.buildDecorations(view);
-      }
+  constructor(private readonly deps: InlineSvgDeps) {}
 
-      update(update: ViewUpdate): void {
-        if (update.docChanged || update.viewportChanged || update.selectionSet) {
-          this.decorations = this.buildDecorations(update.view);
-        }
-      }
-
-      private buildDecorations(view: EditorView): DecorationSet {
-        const builder = new RangeSetBuilder<Decoration>();
-        const activeFile = deps.app.workspace.getActiveFile();
-        const sourcePath = activeFile?.path ?? "";
-        const sel = view.state.selection.main;
-
-        for (const { from, to } of view.visibleRanges) {
-          let pos = from;
-          while (pos <= to) {
-            const line = view.state.doc.lineAt(pos);
-            const trimmed = line.text.trim();
-            const match = trimmed.match(SVG_EMBED_RE);
-            if (match && match[1].includes("math-fig-")) {
-              // If user explicitly places cursor inside the raw embed line, let them edit markdown source
-              const cursorOnLine = sel.from >= line.from && sel.to <= line.to;
-              if (!cursorOnLine) {
-                builder.add(
-                  line.from,
-                  line.to,
-                  Decoration.replace({
-                    widget: new InlineGeometryWidget(match[1], sourcePath, deps)
-                  })
-                );
-              }
-            }
-            pos = line.to + 1;
+  attach(): void {
+    this.scanContainer(document.body);
+    this.observer = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        for (const node of Array.from(m.addedNodes)) {
+          if (node instanceof HTMLElement) {
+            this.scanContainer(node);
           }
         }
-        return builder.finish();
+        for (const node of Array.from(m.removedNodes)) {
+          if (node instanceof HTMLElement) {
+            this.cleanupRemoved(node);
+          }
+        }
       }
-    },
-    { decorations: (v) => v.decorations }
-  );
+    });
+    this.observer.observe(document.body, { childList: true, subtree: true });
+  }
+
+  scanContainer(root: HTMLElement): void {
+    const selector = '.internal-embed.image-embed[src*="math-fig-"]';
+    if (root.matches?.(selector)) {
+      this.upgradeEmbed(root);
+    }
+    const embeds = root.querySelectorAll<HTMLElement>(selector);
+    embeds.forEach((el) => this.upgradeEmbed(el));
+  }
+
+  private upgradeEmbed(embedEl: HTMLElement): void {
+    if (embedEl.dataset.mfUpgraded === "true") return;
+    const src = embedEl.getAttribute("src") ?? embedEl.getAttribute("alt") ?? "";
+    if (!src.includes("math-fig-") || !src.endsWith(".svg")) return;
+
+    embedEl.dataset.mfUpgraded = "true";
+    embedEl.classList.add("mf-geo-embed-host");
+
+    const sourcePath = this.deps.app.workspace.getActiveFile()?.path ?? "";
+    const mount = new InteractiveSvgMount(src, sourcePath, this.deps);
+    this.mounts.set(embedEl, mount);
+
+    // Hide Obsidian's static <img> wrapper and mount the live interactive SVG in its place
+    embedEl.replaceChildren(mount.wrapper);
+  }
+
+  private cleanupRemoved(node: HTMLElement): void {
+    for (const [host, mount] of Array.from(this.mounts.entries())) {
+      if (host === node || node.contains(host) || !document.body.contains(host)) {
+        mount.destroy();
+        this.mounts.delete(host);
+      }
+    }
+  }
+
+  detach(): void {
+    this.observer?.disconnect();
+    this.observer = null;
+    for (const mount of this.mounts.values()) {
+      mount.destroy();
+    }
+    this.mounts.clear();
+  }
 }

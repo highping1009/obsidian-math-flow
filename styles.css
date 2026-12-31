@@ -12,35 +12,6 @@
   background-color: color-mix(in srgb, var(--interactive-accent) 7%, transparent);
 }
 
-.mf-span::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1.5px;
-  height: 2.25px;
-  border-radius: 1.125px;
-  background-color: var(--interactive-accent);
-  pointer-events: none;
-  transform-origin: left center;
-}
-
-.mf-span-convertible::after {
-  opacity: 0.45;
-}
-
-.mf-span-enter::after {
-  animation: mf-underline-enter 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-.mf-span-convertible.mf-span-enter::after {
-  animation: mf-underline-enter-hint 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-.mf-span-steady::after {
-  transform: scaleX(1);
-}
-
 @keyframes mf-underline-enter {
   from {
     transform: scaleX(0);
@@ -61,6 +32,34 @@
     transform: scaleX(1);
     opacity: 0.45;
   }
+}
+
+/* Dedicated MathLens-ported 2.25px rounded underline overlay bar */
+.mf-underline-bar {
+  position: fixed;
+  height: 2.25px;
+  border-radius: 1.125px;
+  background-color: var(--interactive-accent);
+  pointer-events: none;
+  z-index: 9998;
+  transform-origin: left center;
+  transition: width 140ms cubic-bezier(0.22, 1, 0.36, 1), left 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mf-underline-bar-converted {
+  opacity: 1;
+}
+
+.mf-underline-bar-convertible {
+  opacity: 0.45;
+}
+
+.mf-underline-bar-enter.mf-underline-bar-converted {
+  animation: mf-underline-enter 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.mf-underline-bar-enter.mf-underline-bar-convertible {
+  animation: mf-underline-enter-hint 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 /* Rightward slide-out exit bar (ported from MathLens OverlapUnderlineView) */
@@ -142,29 +141,44 @@
   gap: 4px;
 }
 
-.mf-candidate-chip {
+.mf-candidate-popover button.mf-candidate-chip {
+  all: unset;
+  box-sizing: border-box;
   display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-  padding: 4px 8px;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-normal);
   cursor: pointer;
   font-size: 14px;
-  line-height: 1.2;
+  line-height: 1.3;
   transition: background-color 110ms ease, border-color 110ms ease;
 }
 
-.mf-candidate-chip:hover {
+.mf-candidate-popover button.mf-candidate-chip:hover {
   background: var(--background-modifier-hover);
 }
 
-.mf-candidate-chip.is-active {
-  background: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
-  border-color: color-mix(in srgb, var(--interactive-accent) 55%, transparent);
+.mf-candidate-popover button.mf-candidate-chip.is-active {
+  background: color-mix(in srgb, var(--interactive-accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--interactive-accent) 60%, transparent);
   color: var(--text-normal);
+}
+
+.mf-candidate-math {
+  display: inline-flex;
+  align-items: center;
+}
+
+.mf-candidate-math mjx-container {
+  margin: 0 !important;
+  padding: 0 1px;
+  display: inline-flex !important;
+  align-items: center;
+  overflow: visible !important;
 }
 
 .mf-candidate-label {
@@ -181,11 +195,13 @@
 }
 
 /* Visually distinct Revert-to-Raw action chip */
-.mf-revert-chip {
+.mf-candidate-popover button.mf-revert-chip {
+  all: unset;
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 8px;
+  padding: 4px 9px;
   border-radius: 6px;
   border: 1px dashed var(--background-modifier-border-hover, var(--background-modifier-border));
   background: var(--background-secondary);
@@ -196,10 +212,10 @@
   transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
 }
 
-.mf-revert-chip:hover,
-.mf-revert-chip:focus-visible {
-  background: color-mix(in srgb, var(--color-red, #e5534b) 10%, var(--background-secondary));
-  border-color: color-mix(in srgb, var(--color-red, #e5534b) 45%, transparent);
+.mf-candidate-popover button.mf-revert-chip:hover,
+.mf-candidate-popover button.mf-revert-chip:focus-visible {
+  background: color-mix(in srgb, var(--color-red, #e5534b) 12%, var(--background-secondary));
+  border-color: color-mix(in srgb, var(--color-red, #e5534b) 50%, transparent);
   color: var(--text-normal);
 }
 

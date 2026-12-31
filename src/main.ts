@@ -6,7 +6,7 @@ import { AdaptiveMemoryData, AdaptiveRanker, EMPTY_ADAPTIVE_MEMORY } from "./mat
 import { createLiveSpanExtension } from "./math/live-span-extension";
 import { createInlineCalcExtension } from "./math/inline-calc";
 import { createEmptyScene, serializeSceneToSvg } from "./geometry/model";
-import { createInlineSvgExtension } from "./geometry/inline-svg-widget";
+import { InlineSvgEmbedUpgrader } from "./geometry/inline-svg-widget";
 import { HapticBridge } from "./native/haptic-bridge";
 import { CanvasEdgeLabelHook } from "./canvas/edge-label-hook";
 import { CanvasEdgeLike, CanvasNodeLike, synthesizeCanvasProof } from "./canvas/proof-synthesizer";
@@ -21,6 +21,7 @@ export default class MathFlowPlugin extends Plugin {
   ranker!: AdaptiveRanker;
   haptic!: HapticBridge;
   private edgeLabelHook!: CanvasEdgeLabelHook;
+  private svgUpgrader!: InlineSvgEmbedUpgrader;
 
   async onload(): Promise<void> {
     const raw = (await this.loadData()) as Partial<PersistedPluginData> | null;
@@ -48,12 +49,15 @@ export default class MathFlowPlugin extends Plugin {
           }
         }
       }),
-      createInlineCalcExtension(() => this.settings),
-      createInlineSvgExtension({
-        app: this.app,
-        haptic: this.haptic
-      })
+      createInlineCalcExtension(() => this.settings)
     ]);
+
+    // Seamless in-place upgrade of math-fig-*.svg embeds across Live Preview, Reading View, and Canvas
+    this.svgUpgrader = new InlineSvgEmbedUpgrader({
+      app: this.app,
+      haptic: this.haptic
+    });
+    this.svgUpgrader.attach();
 
     // Native Canvas Edge Label shorthand hook (always-on native enhancement)
     this.edgeLabelHook = new CanvasEdgeLabelHook();
@@ -87,6 +91,7 @@ export default class MathFlowPlugin extends Plugin {
   }
 
   onunload(): void {
+    this.svgUpgrader?.detach();
     this.edgeLabelHook?.detach();
     this.haptic?.dispose();
   }

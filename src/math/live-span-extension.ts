@@ -370,6 +370,8 @@ export function createLiveSpanExtension(deps: LiveSpanDeps): Extension {
   const liveSpanPlugin = ViewPlugin.fromClass(
     class {
       private pendingMicrotask = false;
+      private activeBarEl: HTMLDivElement | null = null;
+      private activeBarSpanId: number | null = null;
       private lastUnderlineRect: { left: number; top: number; width: number } | null = null;
 
       constructor(readonly view: EditorView) {}
@@ -387,29 +389,100 @@ export function createLiveSpanExtension(deps: LiveSpanDeps): Extension {
         setTimeout(cleanup, 360);
       }
 
-      private captureUnderlineRect(view: EditorView): void {
-        const markEl = view.dom.querySelector<HTMLElement>(".mf-span");
-        if (!markEl) return;
-        const r = markEl.getBoundingClientRect();
-        if (r.width >= 2) {
-          this.lastUnderlineRect = {
-            left: r.left,
-            top: r.bottom + 1.5,
-            width: r.width
-          };
+      private removeActiveBar(playExit: boolean): void {
+        if (this.activeBarEl) {
+          this.activeBarEl.remove();
+          this.activeBarEl = null;
         }
+        if (playExit && this.lastUnderlineRect) {
+          this.spawnRightExitBar(this.lastUnderlineRect);
+        }
+        this.activeBarSpanId = null;
+        this.lastUnderlineRect = null;
+      }
+
+      /**
+       * Renders the MathLens-ported 2.25px rounded underline as a viewport overlay bar.
+       * Works identically beneath BOTH plain convertible text AND Obsidian Live Preview
+       * MathJax widgets (which replace raw $...$ text and would otherwise swallow CM6 marks).
+       */
+      private syncUnderlineBar(view: EditorView, span: LiveSpanState | null): void {
+        const settings = deps.getSettings();
+        if (
+          !span ||
+          span.from >= span.to ||
+          (span.status === "convertible" && !settings.showConvertibleUnderline)
+        ) {
+          this.removeActiveBar(true);
+          return;
+        }
+
+        view.requestMeasure({
+          read: (v) => {
+            const current = v.state.field(liveSpanField);
+            if (!current || current.spanId !== span.spanId) return null;
+            const cFrom = v.coordsAtPos(current.from);
+            const cTo = v.coordsAtPos(current.to);
+            if (cFrom && cTo && cTo.right > cFrom.left) {
+              return {
+                left: cFrom.left,
+                top: Math.max(cFrom.bottom, cTo.bottom) + 1.5,
+                width: Math.max(6, cTo.right - cFrom.left),
+                span: current
+              };
+            }
+            const markEl = v.dom.querySelector<HTMLElement>(".mf-span");
+            if (markEl) {
+              const r = markEl.getBoundingClientRect();
+              if (r.width >= 2) {
+                return { left: r.left, top: r.bottom + 1.5, width: r.width, span: current };
+              }
+            }
+            return null;
+          },
+          write: (measured) => {
+            if (!measured) return;
+            const { left, top, width, span: current } = measured;
+            const isNewSpan = this.activeBarSpanId !== current.spanId;
+            if (!this.activeBarEl || isNewSpan) {
+              this.activeBarEl?.remove();
+              const bar = document.createElement("div");
+              bar.className =
+                "mf-underline-bar " +
+                (current.status === "converted"
+                  ? "mf-underline-bar-converted"
+                  : "mf-underline-bar-convertible") +
+                (current.isFreshEnter ? " mf-underline-bar-enter" : "");
+              bar.dataset.mfSpanId = String(current.spanId);
+              document.body.appendChild(bar);
+              this.activeBarEl = bar;
+              this.activeBarSpanId = current.spanId;
+            } else {
+              // Live resize without replaying enter animation
+              this.activeBarEl.classList.remove("mf-underline-bar-enter");
+              this.activeBarEl.classList.toggle(
+                "mf-underline-bar-converted",
+                current.status === "converted"
+              );
+              this.activeBarEl.classList.toggle(
+                "mf-underline-bar-convertible",
+                current.status === "convertible"
+              );
+            }
+            this.activeBarEl.style.left = `${left}px`;
+            this.activeBarEl.style.top = `${top}px`;
+            this.activeBarEl.style.width = `${width}px`;
+            this.lastUnderlineRect = { left, top, width };
+          }
+        });
       }
 
       update(update: ViewUpdate): void {
         const prevField = update.startState.field(liveSpanField);
         const nextField = update.state.field(liveSpanField);
 
-        // Fire MathLens-style rightward slide-out exit bar when a span commits/leaves
-        if (prevField && !nextField && this.lastUnderlineRect) {
-          this.spawnRightExitBar(this.lastUnderlineRect);
-          this.lastUnderlineRect = null;
-        } else if (nextField) {
-          queueMicrotask(() => this.captureUnderlineRect(update.view));
+        if (nextField !== prevField || update.geometryChanged || update.viewportChanged) {
+          this.syncUnderlineBar(update.view, nextField);
         }
 
         // Keep popover synced whenever state changes
@@ -613,13 +686,24 @@ export function createLiveSpanExtension(deps: LiveSpanDeps): Extension {
       }
 
       destroy(): void {
+        this.removeActiveBar(false);
         popover.hide();
       }
     }
   );
 
-  // Keyboard interactions (strictly digit-safe & IME-safe)
+  // Keyboard interactions (strictly digit-safe & IME-safe) + blur cleanup on tab switch
   const domKeyHandler = EditorView.domEventHandlers({
+    blur(_event, view) {
+      const span = view.state.field(liveSpanField);
+      if (span) {
+        popover.hide();
+        view.dispatch({
+          effects: [internalMathTx.of(true), setLiveSpanEffect.of(null)]
+        });
+      }
+      return false;
+    },
     keydown(event, view) {
       if (event.isComposing || view.composing) return false;
       const settings = deps.getSettings();
