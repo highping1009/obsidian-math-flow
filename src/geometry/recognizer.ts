@@ -167,15 +167,11 @@ function tryRecognizeCircle(pts: Vec2[]): { cx: number; cy: number; radius: numb
     maxX = -Infinity,
     minY = Infinity,
     maxY = -Infinity;
-  let sumX = 0,
-    sumY = 0;
   for (const p of sampled) {
     if (p.x < minX) minX = p.x;
     if (p.x > maxX) maxX = p.x;
     if (p.y < minY) minY = p.y;
     if (p.y > maxY) maxY = p.y;
-    sumX += p.x;
-    sumY += p.y;
   }
 
   const w = maxX - minX;

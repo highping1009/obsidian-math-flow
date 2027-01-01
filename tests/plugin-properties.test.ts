@@ -152,7 +152,10 @@ function createMockObsidianApp() {
       const dir = sourcePath.includes("/") ? sourcePath.slice(0, sourcePath.lastIndexOf("/")) : "";
       return dir ? `${dir}/attachments/${filename}` : `attachments/${filename}`;
     },
-    generateMarkdownLink: (file: TFile) => `![[${file.path}]]`
+    generateMarkdownLink: (file: TFile) => `![[${file.path}]]`,
+    trashFile: async (file: TFile) => {
+      files.delete(file.path);
+    }
   };
 
   const workspace = {

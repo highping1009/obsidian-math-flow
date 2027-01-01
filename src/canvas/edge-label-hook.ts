@@ -58,9 +58,9 @@ export class CanvasEdgeLabelHook {
   constructor() {
     this.handler = (e: Event) => {
       if (this.isDispatching) return;
-      const target = e.target as HTMLInputElement | HTMLTextAreaElement | null;
-      if (!target) return;
-      if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
+      const target = e.target;
+      if (!(target instanceof Node)) return;
+      if (!target.instanceOf(HTMLInputElement) && !target.instanceOf(HTMLTextAreaElement)) return;
       if ((e as InputEvent).isComposing) return;
 
       const isCanvasEdgeInput = Boolean(

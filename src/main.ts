@@ -207,8 +207,9 @@ export default class MathFlowPlugin extends Plugin {
 
   private resolvePluginDir(): string {
     const adapter = this.app.vault.adapter;
+    const defaultDir = `${this.app.vault.configDir}/plugins/math-flow`;
     if (adapter instanceof FileSystemAdapter) {
-      return path.join(adapter.getBasePath(), this.manifest.dir ?? ".obsidian/plugins/math-flow");
+      return path.join(adapter.getBasePath(), this.manifest.dir ?? defaultDir);
     }
     return this.manifest.dir ?? "";
   }
@@ -457,8 +458,9 @@ export default class MathFlowPlugin extends Plugin {
           id: edgeId,
           fromNode: sourceData.id,
           toNode: newNodeId,
-          label: "作輔助線",
-          ...({ fromSide: "right", toSide: "left" } as Record<string, string>)
+          fromSide: "right",
+          toSide: "left",
+          label: "作輔助線"
         });
         canvas.importData(data);
       } catch {

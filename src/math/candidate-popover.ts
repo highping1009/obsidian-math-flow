@@ -33,33 +33,30 @@ export class CandidatePopover {
     const { anchorRect, candidates, activeIndex, rawBuffer, callbacks } = params;
     const mount = params.mountContainer ?? document.body;
 
-    const el = document.createElement("div");
-    el.className = "mf-candidate-popover";
-    el.setAttribute("role", "listbox");
-    el.setAttribute("aria-label", "數學轉換候選");
+    const el = createDiv({
+      cls: "mf-candidate-popover",
+      attr: { role: "listbox", "aria-label": "數學轉換候選" }
+    });
 
     // Left: Math Candidates Group
-    const mathGroup = document.createElement("div");
-    mathGroup.className = "mf-candidate-group";
+    const mathGroup = el.createDiv({ cls: "mf-candidate-group" });
 
     candidates.forEach((cand, idx) => {
-      const chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = "mf-candidate-chip" + (idx === activeIndex ? " is-active" : "");
-      chip.setAttribute("role", "option");
-      chip.setAttribute("aria-selected", idx === activeIndex ? "true" : "false");
+      const chip = mathGroup.createEl("button", {
+        cls: "mf-candidate-chip" + (idx === activeIndex ? " is-active" : ""),
+        attr: {
+          type: "button",
+          role: "option",
+          "aria-selected": idx === activeIndex ? "true" : "false"
+        }
+      });
       chip.dataset.index = String(idx);
 
-      const mathBox = document.createElement("span");
-      mathBox.className = "mf-candidate-math";
+      const mathBox = chip.createSpan({ cls: "mf-candidate-math" });
       this.renderMathFn(cand.latex, mathBox);
-      chip.appendChild(mathBox);
 
       if (cand.label) {
-        const tag = document.createElement("span");
-        tag.className = "mf-candidate-label";
-        tag.textContent = cand.label;
-        chip.appendChild(tag);
+        chip.createSpan({ cls: "mf-candidate-label", text: cand.label });
       }
 
       chip.addEventListener("mousedown", (e) => {
@@ -67,48 +64,30 @@ export class CandidatePopover {
         e.stopPropagation();
         callbacks.onSelectCandidate(idx);
       });
-
-      mathGroup.appendChild(chip);
     });
 
-    el.appendChild(mathGroup);
-
     // 1px vertical separator
-    const divider = document.createElement("div");
-    divider.className = "mf-candidate-divider";
-    divider.setAttribute("aria-hidden", "true");
-    el.appendChild(divider);
+    el.createDiv({ cls: "mf-candidate-divider", attr: { "aria-hidden": "true" } });
 
     // Right: Visually Distinct Revert-to-Raw Area
-    const revertBtn = document.createElement("button");
-    revertBtn.type = "button";
-    revertBtn.className = "mf-revert-chip";
-    revertBtn.title = "還原為原始純文字 (Backspace)";
-    revertBtn.setAttribute("aria-label", `還原為原文 ${rawBuffer}`);
+    const revertBtn = el.createEl("button", {
+      cls: "mf-revert-chip",
+      attr: {
+        type: "button",
+        title: "還原為原始純文字 (Backspace)",
+        "aria-label": `還原為原文 ${rawBuffer}`
+      }
+    });
 
-    const icon = document.createElement("span");
-    icon.className = "mf-revert-icon";
-    icon.textContent = "↩";
-
-    const rawSpan = document.createElement("span");
-    rawSpan.className = "mf-revert-raw";
-    rawSpan.textContent = rawBuffer;
-
-    const kbd = document.createElement("kbd");
-    kbd.className = "mf-revert-kbd";
-    kbd.textContent = "⌫";
-
-    revertBtn.appendChild(icon);
-    revertBtn.appendChild(rawSpan);
-    revertBtn.appendChild(kbd);
+    revertBtn.createSpan({ cls: "mf-revert-icon", text: "↩" });
+    revertBtn.createSpan({ cls: "mf-revert-raw", text: rawBuffer });
+    revertBtn.createEl("kbd", { cls: "mf-revert-kbd", text: "⌫" });
 
     revertBtn.addEventListener("mousedown", (e) => {
       e.preventDefault();
       e.stopPropagation();
       callbacks.onRevert();
     });
-
-    el.appendChild(revertBtn);
 
     mount.appendChild(el);
     this.el = el;

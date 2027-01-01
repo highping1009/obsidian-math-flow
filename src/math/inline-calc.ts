@@ -1,5 +1,5 @@
 import { Extension, Prec, StateEffect, StateField } from "@codemirror/state";
-import { Decoration, DecorationSet, EditorView, WidgetType, keymap } from "@codemirror/view";
+import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
 import { CalcFormat, MathFlowSettings } from "../settings-types";
 import { isExemptPosition } from "./segmenter";
 
@@ -151,7 +151,8 @@ export function evaluateArithmetic(expr: string): EvalResult | null {
 
   function parseAdd(): CalcVal {
     let left = parseMul();
-    while (peek()?.type === "op" && (peek()!.text === "+" || peek()!.text === "-")) {
+    let next = peek();
+    while (next && next.type === "op" && (next.text === "+" || next.text === "-")) {
       const op = consume().text;
       const right = parseMul();
       if (left.kind === "rational" && right.kind === "rational") {
@@ -159,13 +160,15 @@ export function evaluateArithmetic(expr: string): EvalResult | null {
       } else {
         left = { kind: "float", f: op === "+" ? toFloat(left) + toFloat(right) : toFloat(left) - toFloat(right) };
       }
+      next = peek();
     }
     return left;
   }
 
   function parseMul(): CalcVal {
     let left = parsePow();
-    while (peek()?.type === "op" && (peek()!.text === "*" || peek()!.text === "/")) {
+    let next = peek();
+    while (next && next.type === "op" && (next.text === "*" || next.text === "/")) {
       const op = consume().text;
       const right = parsePow();
       if (left.kind === "rational" && right.kind === "rational") {
@@ -175,13 +178,15 @@ export function evaluateArithmetic(expr: string): EvalResult | null {
         if (op === "/" && rv === 0) throw new Error("Division by zero");
         left = { kind: "float", f: op === "*" ? toFloat(left) * rv : toFloat(left) / rv };
       }
+      next = peek();
     }
     return left;
   }
 
   function parsePow(): CalcVal {
     let left = parseUnary();
-    if (peek()?.type === "op" && peek()!.text === "^") {
+    const next = peek();
+    if (next && next.type === "op" && next.text === "^") {
       consume();
       const right = parsePow(); // right-associative
       if (left.kind === "rational" && right.kind === "rational") {
@@ -194,7 +199,8 @@ export function evaluateArithmetic(expr: string): EvalResult | null {
   }
 
   function parseUnary(): CalcVal {
-    if (peek()?.type === "op" && (peek()!.text === "+" || peek()!.text === "-")) {
+    const next = peek();
+    if (next && next.type === "op" && (next.text === "+" || next.text === "-")) {
       const op = consume().text;
       const v = parseUnary();
       if (op === "+") return v;
@@ -293,10 +299,13 @@ class CalcGhostWidget extends WidgetType {
   }
 
   toDOM(): HTMLElement {
-    const span = document.createElement("span");
-    span.className = "mf-calc-ghost";
-    span.textContent = ` ${this.text}`;
-    span.title = this.toggleable ? "按 Tab 寫入；點擊或按 ⌥+= 切換分數/小數" : "按 Tab 寫入結果";
+    const span = createSpan({
+      cls: "mf-calc-ghost",
+      text: ` ${this.text}`,
+      attr: {
+        title: this.toggleable ? "按 Tab 寫入；點擊或按 ⌥+= 切換分數/小數" : "按 Tab 寫入結果"
+      }
+    });
     span.addEventListener("mousedown", (e) => {
       e.preventDefault();
       if (this.toggleable) this.onToggle();

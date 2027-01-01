@@ -1,6 +1,6 @@
 export interface CanvasNodeLike {
   id: string;
-  type: "text" | "file" | "link" | "group" | string;
+  type: string;
   x: number;
   y: number;
   text?: string;
@@ -12,6 +12,8 @@ export interface CanvasEdgeLike {
   id?: string;
   fromNode: string;
   toNode: string;
+  fromSide?: string;
+  toSide?: string;
   label?: string;
 }
 

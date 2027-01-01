@@ -64,8 +64,8 @@ export interface InteractiveMountOptions {
 
 class InteractiveSvgMount {
   private controller: TrackpadGeometryController | null = null;
-  private saveTimer: ReturnType<typeof setTimeout> | null = null;
-  private deleteArmTimer: ReturnType<typeof setTimeout> | null = null;
+  private saveTimer: number | null = null;
+  private deleteArmTimer: number | null = null;
   private deleted = false;
   private deleteArmed = false;
   private baseLayer: SVGGElement | null = null;
@@ -97,8 +97,7 @@ class InteractiveSvgMount {
     this.inCanvasCard = Boolean(options?.inCanvasCard);
     this.canvasNodeEl = options?.canvasNodeEl ?? null;
 
-    const wrapper = document.createElement("div");
-    wrapper.className = "mf-geo-inline-wrapper";
+    const wrapper = createDiv({ cls: "mf-geo-inline-wrapper" });
     if (this.inCanvasCard) {
       wrapper.classList.add("mf-geo-in-canvas");
     }
@@ -125,15 +124,14 @@ class InteractiveSvgMount {
     wrapper.appendChild(svg);
 
     // Minimal hover-only top-right action pill (zero clutter at rest)
-    const actions = document.createElement("div");
-    actions.className = "mf-geo-actions";
+    const actions = wrapper.createDiv({ cls: "mf-geo-actions" });
 
     if (this.inCanvasCard) {
-      const editBtn = document.createElement("button");
-      editBtn.type = "button";
-      editBtn.className = "mf-geo-action-btn";
-      editBtn.textContent = "繪圖";
-      editBtn.title = "雙擊卡片或點擊進入幾何作圖（Esc 退出）";
+      const editBtn = actions.createEl("button", {
+        cls: "mf-geo-action-btn",
+        text: "繪圖",
+        attr: { type: "button", title: "雙擊卡片或點擊進入幾何作圖（Esc 退出）" }
+      });
       editBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
       editBtn.addEventListener("click", (e) => {
         e.preventDefault();
@@ -141,40 +139,35 @@ class InteractiveSvgMount {
         this.setCanvasActive(!this.canvasActive);
       });
       this.editToggleBtn = editBtn;
-      actions.appendChild(editBtn);
     }
 
-    const expandBtn = document.createElement("button");
-    expandBtn.type = "button";
-    expandBtn.className = "mf-geo-action-btn";
-    expandBtn.textContent = "⤢";
-    expandBtn.title = "展開全空間專注畫布 (⌘+Enter)";
+    const expandBtn = actions.createEl("button", {
+      cls: "mf-geo-action-btn",
+      text: "⤢",
+      attr: { type: "button", title: "展開全空間專注畫布 (⌘+Enter)" }
+    });
     expandBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
     expandBtn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
       this.openFocusOverlay();
     });
-    actions.appendChild(expandBtn);
 
-    const inlineDeleteBtn = this.createDeleteButton();
-    actions.appendChild(inlineDeleteBtn);
-    wrapper.appendChild(actions);
+    const inlineDeleteBtn = this.createDeleteButton(actions);
+    void inlineDeleteBtn;
 
     // Subtle bottom-right resize grip for non-canvas inline diagrams
     if (!this.inCanvasCard) {
-      const resizeHandle = document.createElement("div");
-      resizeHandle.className = "mf-geo-resize-handle";
-      resizeHandle.title = "拖曳調整畫布大小";
+      const resizeHandle = wrapper.createDiv({
+        cls: "mf-geo-resize-handle",
+        attr: { title: "拖曳調整畫布大小" }
+      });
       resizeHandle.addEventListener("pointerdown", (e) => this.startInlineResize(e));
-      wrapper.appendChild(resizeHandle);
     }
 
-    const hint = document.createElement("div");
-    hint.className = "mf-geo-hint";
+    const hint = wrapper.createDiv({ cls: "mf-geo-hint" });
     this.hintEl = hint;
     this.updateHintText();
-    wrapper.appendChild(hint);
 
     if (this.inCanvasCard) {
       this.markPureCanvasGeoCard();
@@ -228,12 +221,12 @@ class InteractiveSvgMount {
     });
   }
 
-  private createDeleteButton(): HTMLButtonElement {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "mf-geo-action-btn mf-geo-delete-btn";
-    btn.textContent = "刪除";
-    btn.title = "刪除幾何畫布（點擊兩次確認，或 ⌘+⌫）";
+  private createDeleteButton(parent: HTMLElement): HTMLButtonElement {
+    const btn = parent.createEl("button", {
+      cls: "mf-geo-action-btn mf-geo-delete-btn",
+      text: "刪除",
+      attr: { type: "button", title: "刪除幾何畫布（點擊兩次確認，或 ⌘+⌫）" }
+    });
     btn.addEventListener("pointerdown", (e) => e.stopPropagation());
     btn.addEventListener("click", (e) => {
       e.preventDefault();
@@ -245,8 +238,8 @@ class InteractiveSvgMount {
   }
 
   private resetDeleteArm(): void {
-    if (this.deleteArmTimer) {
-      clearTimeout(this.deleteArmTimer);
+    if (this.deleteArmTimer !== null) {
+      window.clearTimeout(this.deleteArmTimer);
       this.deleteArmTimer = null;
     }
     this.deleteArmed = false;
@@ -265,7 +258,7 @@ class InteractiveSvgMount {
         btn.textContent = "確認刪除？";
       }
       this.deps.haptic.pulse("generic");
-      this.deleteArmTimer = setTimeout(() => this.resetDeleteArm(), 2600);
+      this.deleteArmTimer = window.setTimeout(() => this.resetDeleteArm(), 2600);
       return;
     }
     this.resetDeleteArm();
@@ -277,8 +270,8 @@ class InteractiveSvgMount {
     this.deleted = true;
     this.deps.haptic.pulse("level");
 
-    if (this.saveTimer) {
-      clearTimeout(this.saveTimer);
+    if (this.saveTimer !== null) {
+      window.clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
     this.closeFocusOverlay(true);
@@ -292,11 +285,7 @@ class InteractiveSvgMount {
       }
       const vaultFile = this.resolveSvgFile();
       if (vaultFile) {
-        if (typeof this.deps.app.vault.trash === "function") {
-          await this.deps.app.vault.trash(vaultFile, true);
-        } else {
-          await this.deps.app.vault.delete(vaultFile);
-        }
+        await this.deps.app.fileManager.trashFile(vaultFile);
       }
       const diskPath = this.resolveExternalDiskPath();
       if (diskPath && fs.existsSync(diskPath)) {
@@ -535,59 +524,46 @@ class InteractiveSvgMount {
     if (this.focusBackdrop || !this.controller || this.deleted) return;
     const ctrl = this.controller;
 
-    const backdrop = document.createElement("div");
-    backdrop.className = "mf-geo-focus-backdrop";
-
-    const modal = document.createElement("div");
-    modal.className = "mf-geo-focus-modal";
+    const backdrop = document.body.createDiv({ cls: "mf-geo-focus-backdrop" });
+    const modal = backdrop.createDiv({ cls: "mf-geo-focus-modal" });
     modal.tabIndex = 0;
 
-    const header = document.createElement("div");
-    header.className = "mf-geo-focus-header";
+    const header = modal.createDiv({ cls: "mf-geo-focus-header" });
+    header.createSpan({
+      cls: "mf-geo-focus-title",
+      text: "幾何專注畫布 · 1:1 全空間跟手作圖 · 按住線/圓/空白微震拖移 · ⌘Z 撤銷 · Esc 收合"
+    });
 
-    const title = document.createElement("span");
-    title.className = "mf-geo-focus-title";
-    title.textContent = "幾何專注畫布 · 1:1 全空間跟手作圖 · 按住線/圓/空白微震拖移 · ⌘Z 撤銷 · Esc 收合";
-    header.appendChild(title);
+    const tools = header.createDiv({ cls: "mf-geo-focus-tools" });
 
-    const tools = document.createElement("div");
-    tools.className = "mf-geo-focus-tools";
-
-    const undoBtn = document.createElement("button");
-    undoBtn.type = "button";
-    undoBtn.className = "mf-geo-action-btn";
-    undoBtn.textContent = "↶";
-    undoBtn.title = "撤銷 (⌘+Z)";
+    const undoBtn = tools.createEl("button", {
+      cls: "mf-geo-action-btn",
+      text: "↶",
+      attr: { type: "button", title: "撤銷 (⌘+Z)" }
+    });
     undoBtn.addEventListener("click", () => ctrl.undo());
 
-    const redoBtn = document.createElement("button");
-    redoBtn.type = "button";
-    redoBtn.className = "mf-geo-action-btn";
-    redoBtn.textContent = "↷";
-    redoBtn.title = "重做 (⌘+⇧+Z)";
+    const redoBtn = tools.createEl("button", {
+      cls: "mf-geo-action-btn",
+      text: "↷",
+      attr: { type: "button", title: "重做 (⌘+⇧+Z)" }
+    });
     redoBtn.addEventListener("click", () => ctrl.redo());
 
-    const focusDeleteBtn = this.createDeleteButton();
+    this.createDeleteButton(tools);
 
-    const closeBtn = document.createElement("button");
-    closeBtn.type = "button";
-    closeBtn.className = "mf-geo-action-btn";
-    closeBtn.textContent = "收合";
-    closeBtn.title = "回到文件 (Esc)";
+    const closeBtn = tools.createEl("button", {
+      cls: "mf-geo-action-btn",
+      text: "收合",
+      attr: { type: "button", title: "回到文件 (Esc)" }
+    });
     closeBtn.addEventListener("click", () => this.closeFocusOverlay());
 
-    tools.append(undoBtn, redoBtn, focusDeleteBtn, closeBtn);
-    header.appendChild(tools);
-
-    const stage = document.createElement("div");
-    stage.className = "mf-geo-focus-stage";
+    const stage = modal.createDiv({ cls: "mf-geo-focus-stage" });
 
     // Temporarily move live SVG into full-space 1:1 focus stage (zero duplicate state!)
     stage.appendChild(this.svg);
 
-    modal.append(header, stage);
-    backdrop.appendChild(modal);
-    document.body.appendChild(backdrop);
     this.focusBackdrop = backdrop;
     this.focusStageEl = stage;
 
@@ -848,9 +824,10 @@ class InteractiveSvgMount {
   ): void {
     host.querySelector(".mf-geo-rename-input")?.remove();
 
-    const input = document.createElement("input");
-    input.type = "text";
-    input.className = "mf-geo-rename-input";
+    const input = host.createEl("input", {
+      cls: "mf-geo-rename-input",
+      attr: { type: "text" }
+    });
     input.value = currentLabel;
 
     // Map SVG scene coordinates to visual position inside host (respecting active focus viewBox)
@@ -891,7 +868,6 @@ class InteractiveSvgMount {
     });
     input.addEventListener("blur", () => finish(true));
 
-    host.appendChild(input);
     input.focus();
     input.select();
   }
@@ -1220,36 +1196,40 @@ class InteractiveSvgMount {
 
   private scheduleSave(scene: GeometryScene): void {
     if (this.deleted) return;
-    if (this.saveTimer) clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(async () => {
-      if (this.deleted) return;
-      const svgText = serializeSceneToSvg(scene);
-      const hiddenCandidates = this.resolveHiddenAdapterCandidates();
-      if (hiddenCandidates.length > 0) {
-        let targetHidden = hiddenCandidates[0];
-        for (const cand of hiddenCandidates) {
-          if (await this.deps.app.vault.adapter.exists(cand)) {
-            targetHidden = cand;
-            break;
-          }
-        }
-        const dir = targetHidden.slice(0, targetHidden.lastIndexOf("/"));
-        if (dir && !(await this.deps.app.vault.adapter.exists(dir))) {
-          await this.deps.app.vault.adapter.mkdir(dir);
-        }
-        await this.deps.app.vault.adapter.write(targetHidden, svgText);
-        return;
-      }
-      const file = this.resolveSvgFile();
-      if (file) {
-        await this.deps.app.vault.modify(file, svgText);
-        return;
-      }
-      const diskPath = this.resolveExternalDiskPath();
-      if (diskPath) {
-        fs.writeFileSync(diskPath, svgText, "utf8");
-      }
+    if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => {
+      void this.flushSave(scene);
     }, 180);
+  }
+
+  private async flushSave(scene: GeometryScene): Promise<void> {
+    if (this.deleted) return;
+    const svgText = serializeSceneToSvg(scene);
+    const hiddenCandidates = this.resolveHiddenAdapterCandidates();
+    if (hiddenCandidates.length > 0) {
+      let targetHidden = hiddenCandidates[0];
+      for (const cand of hiddenCandidates) {
+        if (await this.deps.app.vault.adapter.exists(cand)) {
+          targetHidden = cand;
+          break;
+        }
+      }
+      const dir = targetHidden.slice(0, targetHidden.lastIndexOf("/"));
+      if (dir && !(await this.deps.app.vault.adapter.exists(dir))) {
+        await this.deps.app.vault.adapter.mkdir(dir);
+      }
+      await this.deps.app.vault.adapter.write(targetHidden, svgText);
+      return;
+    }
+    const file = this.resolveSvgFile();
+    if (file) {
+      await this.deps.app.vault.modify(file, svgText);
+      return;
+    }
+    const diskPath = this.resolveExternalDiskPath();
+    if (diskPath) {
+      fs.writeFileSync(diskPath, svgText, "utf8");
+    }
   }
 
   destroy(): void {
@@ -1269,7 +1249,7 @@ class InteractiveSvgMount {
       document.removeEventListener("pointerdown", this.outsidePointerHandler, true);
       this.outsidePointerHandler = null;
     }
-    if (this.saveTimer) clearTimeout(this.saveTimer);
+    if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
     this.controller?.cancel();
   }
 }
@@ -1289,7 +1269,7 @@ export class InlineSvgEmbedUpgrader {
   markPendingAutoActivate(filename: string): void {
     const base = path.basename(filename);
     this.pendingAutoActivate.add(base);
-    setTimeout(() => this.pendingAutoActivate.delete(base), 12000);
+    window.setTimeout(() => this.pendingAutoActivate.delete(base), 12000);
   }
 
   attach(): void {
@@ -1297,12 +1277,12 @@ export class InlineSvgEmbedUpgrader {
     this.observer = new MutationObserver((mutations) => {
       for (const m of mutations) {
         for (const node of Array.from(m.addedNodes)) {
-          if (node instanceof HTMLElement) {
+          if (node.instanceOf(HTMLElement)) {
             this.scanContainer(node);
           }
         }
         for (const node of Array.from(m.removedNodes)) {
-          if (node instanceof HTMLElement) {
+          if (node.instanceOf(HTMLElement)) {
             this.cleanupRemoved(node);
           }
         }

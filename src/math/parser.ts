@@ -52,8 +52,7 @@ interface Token {
 }
 
 const ASCII_LETTER = /[A-Za-z]/;
-const GEOM_IDENT_RE = /^([A-Z](?:_[0-9A-Za-z]+|')*|[0-9]+)+/;
-const PROSE_BREAK_RE = /[，。；：？！、,.?!;\n\r\t\[\]{}「」『』（）]/;
+const PROSE_BREAK_RE = /[，。；：？！、,.?!;\n\r\t[\]{}「」『』（）]/;
 
 function isAsciiLetter(ch: string | undefined): boolean {
   return ch !== undefined && ASCII_LETTER.test(ch);

@@ -110,9 +110,9 @@ export class TrackpadGeometryController {
   private lastTapPos: Vec2 = { x: -999, y: -999 };
   private lastSnapKey = "";
   private activePointerId: number | null = null;
-  private holdTimer: ReturnType<typeof setTimeout> | null = null;
+  private holdTimer: number | null = null;
   private holdAnchorPos: Vec2 | null = null;
-  private grabTimer: ReturnType<typeof setTimeout> | null = null;
+  private grabTimer: number | null = null;
   private grabStartPos: Vec2 | null = null;
   private undoStack: string[] = [];
   private redoStack: string[] = [];
@@ -204,16 +204,16 @@ export class TrackpadGeometryController {
   }
 
   private clearHoldTimer(): void {
-    if (this.holdTimer) {
-      clearTimeout(this.holdTimer);
+    if (this.holdTimer !== null) {
+      window.clearTimeout(this.holdTimer);
       this.holdTimer = null;
     }
     this.holdAnchorPos = null;
   }
 
   private clearGrabTimer(): void {
-    if (this.grabTimer) {
-      clearTimeout(this.grabTimer);
+    if (this.grabTimer !== null) {
+      window.clearTimeout(this.grabTimer);
       this.grabTimer = null;
     }
     this.grabStartPos = null;
@@ -367,7 +367,7 @@ export class TrackpadGeometryController {
     this.grabStartPos = { ...pos };
     const delay = circleId || segId ? GRAB_ELEMENT_DWELL_MS : GRAB_PAN_DWELL_MS;
 
-    this.grabTimer = setTimeout(() => {
+    this.grabTimer = window.setTimeout(() => {
       this.grabTimer = null;
       if (this.mode.type !== "drawing_stroke") return;
 
@@ -821,7 +821,7 @@ export class TrackpadGeometryController {
 
     this.clearHoldTimer();
     this.holdAnchorPos = { ...pos };
-    this.holdTimer = setTimeout(() => {
+    this.holdTimer = window.setTimeout(() => {
       this.holdTimer = null;
       this.trySnapHeldStroke();
     }, HOLD_DWELL_MS);

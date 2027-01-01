@@ -1,4 +1,4 @@
-import { Extension, Prec, StateEffect, StateField, Transaction } from "@codemirror/state";
+import { Extension, Prec, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, ViewUpdate, keymap } from "@codemirror/view";
 import { MathFlowSettings } from "../settings-types";
 import { MathConcept, buildConceptRegistry } from "./concepts";
@@ -61,7 +61,7 @@ function getConcepts(settings: MathFlowSettings): MathConcept[] {
  */
 function canExtendLiveBuffer(inserted: string): boolean {
   if (!inserted || inserted.length > 16) return false;
-  if (/[\n\r\t，。；：？！,.?!;{}\[\]]/.test(inserted)) return false;
+  if (/[\n\r\t，。；：？！,.?!;{}[\]]/.test(inserted)) return false;
   return true;
 }
 
@@ -388,15 +388,13 @@ export function createLiveSpanExtension(deps: LiveSpanDeps): Extension {
 
       private spawnRightExitBar(rect: { left: number; top: number; width: number }): void {
         if (typeof document === "undefined" || rect.width < 2) return;
-        const bar = document.createElement("div");
-        bar.className = "mf-underline-exit-bar";
+        const bar = document.body.createDiv({ cls: "mf-underline-exit-bar" });
         bar.style.left = `${rect.left}px`;
         bar.style.top = `${rect.top}px`;
         bar.style.width = `${rect.width}px`;
-        document.body.appendChild(bar);
         const cleanup = () => bar.remove();
         bar.addEventListener("animationend", cleanup, { once: true });
-        setTimeout(cleanup, 360);
+        window.setTimeout(cleanup, 360);
       }
 
       private removeActiveBar(playExit: boolean): void {
@@ -456,15 +454,15 @@ export function createLiveSpanExtension(deps: LiveSpanDeps): Extension {
             const isNewSpan = this.activeBarSpanId !== current.spanId;
             if (!this.activeBarEl || isNewSpan) {
               this.activeBarEl?.remove();
-              const bar = document.createElement("div");
-              bar.className =
-                "mf-underline-bar " +
-                (current.status === "converted"
-                  ? "mf-underline-bar-converted"
-                  : "mf-underline-bar-convertible") +
-                (current.isFreshEnter ? " mf-underline-bar-enter" : "");
+              const bar = document.body.createDiv({
+                cls:
+                  "mf-underline-bar " +
+                  (current.status === "converted"
+                    ? "mf-underline-bar-converted"
+                    : "mf-underline-bar-convertible") +
+                  (current.isFreshEnter ? " mf-underline-bar-enter" : "")
+              });
               bar.dataset.mfSpanId = String(current.spanId);
-              document.body.appendChild(bar);
               this.activeBarEl = bar;
               this.activeBarSpanId = current.spanId;
             } else {

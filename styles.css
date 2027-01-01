@@ -142,8 +142,10 @@
 }
 
 .mf-candidate-popover button.mf-candidate-chip {
-  all: unset;
+  appearance: none;
   box-sizing: border-box;
+  margin: 0;
+  box-shadow: none;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -173,12 +175,12 @@
   align-items: center;
 }
 
-.mf-candidate-math mjx-container {
-  margin: 0 !important;
+.mf-candidate-popover .mf-candidate-math > * {
+  margin: 0;
   padding: 0 1px;
-  display: inline-flex !important;
+  display: inline-flex;
   align-items: center;
-  overflow: visible !important;
+  overflow: visible;
 }
 
 .mf-candidate-label {
@@ -196,8 +198,10 @@
 
 /* Visually distinct Revert-to-Raw action chip */
 .mf-candidate-popover button.mf-revert-chip {
-  all: unset;
+  appearance: none;
   box-sizing: border-box;
+  margin: 0;
+  box-shadow: none;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -260,12 +264,14 @@
 }
 
 /* --- 4. Borderless Transparent In-Document SVG Geometry Canvas --- */
+.workspace-leaf .internal-embed.mf-geo-embed-host,
+.canvas-node .internal-embed.mf-geo-embed-host,
 .mf-geo-embed-host {
-  background: transparent !important;
-  border: none !important;
-  padding: 0 !important;
-  box-shadow: none !important;
-  cursor: default !important;
+  background: transparent;
+  border: none;
+  padding: 0;
+  box-shadow: none;
+  cursor: default;
 }
 
 .mf-geo-inline-wrapper {
@@ -303,25 +309,25 @@
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--interactive-accent) 70%, transparent);
 }
 
-.mf-geo-inline-wrapper.is-grabbing .mf-geo-canvas {
-  cursor: grabbing !important;
+.mf-geo-inline-wrapper.is-grabbing > .mf-geo-canvas {
+  cursor: grabbing;
 }
 
 /* Pure-geometry Canvas Text/File cards: crisp borderless fit without extra scrollbars or squashing */
-.canvas-node.mf-canvas-geo-card .markdown-preview-view,
-.canvas-node.mf-canvas-geo-card .markdown-preview-sizer,
-.canvas-node.mf-canvas-geo-card .markdown-preview-section {
-  padding: 0 !important;
-  min-height: 100% !important;
-  height: 100% !important;
-  overflow: hidden !important;
+.canvas-node.mf-canvas-geo-card .canvas-node-content .markdown-preview-view,
+.canvas-node.mf-canvas-geo-card .canvas-node-content .markdown-preview-sizer,
+.canvas-node.mf-canvas-geo-card .canvas-node-content .markdown-preview-section {
+  padding: 0;
+  min-height: 100%;
+  height: 100%;
+  overflow: hidden;
 }
 
-.canvas-node.mf-canvas-geo-card .markdown-preview-section > div,
-.canvas-node.mf-canvas-geo-card .markdown-preview-section p {
-  margin: 0 !important;
-  height: 100% !important;
-  display: flex !important;
+.canvas-node.mf-canvas-geo-card .canvas-node-content .markdown-preview-section > div,
+.canvas-node.mf-canvas-geo-card .canvas-node-content .markdown-preview-section p {
+  margin: 0;
+  height: 100%;
+  display: flex;
   align-items: center;
   justify-content: center;
 }
@@ -333,9 +339,10 @@
 }
 
 /* Bypass Obsidian Canvas's content blocker while actively drawing inside a geometry card */
+.canvas-node.mf-canvas-node-drawing > .canvas-node-container > .canvas-node-content-blocker,
 .canvas-node.mf-canvas-node-drawing .canvas-node-content-blocker {
-  display: none !important;
-  pointer-events: none !important;
+  display: none;
+  pointer-events: none;
 }
 
 .canvas-node:hover .mf-geo-actions {
@@ -361,9 +368,12 @@
   opacity: 1;
 }
 
-.mf-geo-action-btn {
-  all: unset;
+.mf-geo-actions button.mf-geo-action-btn,
+.mf-geo-focus-tools button.mf-geo-action-btn {
+  appearance: none;
   box-sizing: border-box;
+  margin: 0;
+  box-shadow: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -479,8 +489,8 @@
   overflow: hidden;
 }
 
-.mf-geo-focus-stage.is-grabbing .mf-geo-canvas {
-  cursor: grabbing !important;
+.mf-geo-focus-stage.is-grabbing > .mf-geo-canvas {
+  cursor: grabbing;
 }
 
 .mf-geo-focus-stage .mf-geo-canvas {

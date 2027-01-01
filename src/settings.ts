@@ -46,11 +46,11 @@ export class MathFlowSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("快捷鍵設定（Obsidian 原生）")
-      .setDesc(`轉換／輪換候選：${convertKey}　｜　原地插入幾何畫區：${geoKey}。點擊右側按鈕可直接在 Obsidian 原生快捷鍵頁面自訂。`)
+      .setDesc(`轉換／輪換候選：${convertKey} | 原地插入幾何畫區：${geoKey}。點擊右側按鈕可直接在 Obsidian 原生快捷鍵頁面自訂。`)
       .addButton((btn) =>
         btn.setButtonText("前往快捷鍵設定").onClick(() => {
           hm.setting?.openTabById?.("hotkeys");
-          setTimeout(() => {
+          window.setTimeout(() => {
             const tab = hm.setting?.activeTab;
             tab?.setQuery?.("Math Flow");
             tab?.searchComponent?.setValue?.("Math Flow");
