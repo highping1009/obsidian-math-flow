@@ -475,9 +475,9 @@ export default class MathFlowPlugin extends Plugin {
   private getActiveCanvasInternal(): CanvasInternal | null {
     const leaf = this.app.workspace.getMostRecentLeaf();
     if (!leaf) return null;
-    const view = leaf.view as unknown as { getViewType?: () => string; canvas?: unknown };
+    const view = leaf.view as unknown as { getViewType?: () => string; canvas?: CanvasInternal };
     if (view?.getViewType?.() !== "canvas" || !view.canvas) return null;
-    return view.canvas as CanvasInternal;
+    return view.canvas;
   }
 
   private async exportCanvasProof(canvas: CanvasInternal): Promise<void> {
