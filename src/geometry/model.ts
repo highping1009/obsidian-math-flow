@@ -236,3 +236,81 @@ export function parseSceneFromSvg(svgText: string): GeometryScene | null {
     return null;
   }
 }
+
+/**
+ * Normalizes a GeometryScene after drawing in a wider/unbounded Focus Overlay viewport:
+ * - Shifts all points into positive coordinates with breathing padding if any geometry went negative.
+ * - Expands `width` / `height` to comfortably enclose all points & circles (preserving existing
+ *   minimum dimensions and keeping all relative distances & circle radii strictly invariant).
+ */
+export function normalizeSceneToFitBounds(scene: GeometryScene, padding = 28): boolean {
+  if (scene.points.length === 0) return false;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const pt of scene.points) {
+    // Include small room for point label
+    minX = Math.min(minX, pt.x - 10);
+    minY = Math.min(minY, pt.y - 20);
+    maxX = Math.max(maxX, pt.x + 24);
+    maxY = Math.max(maxY, pt.y + 12);
+  }
+  for (const c of scene.circles) {
+    const center = getPointById(scene, c.centerId);
+    if (!center) continue;
+    minX = Math.min(minX, center.x - c.radius);
+    minY = Math.min(minY, center.y - c.radius);
+    maxX = Math.max(maxX, center.x + c.radius);
+    maxY = Math.max(maxY, center.y + c.radius);
+  }
+
+  let changed = false;
+  const shiftX = minX < padding ? Math.round((padding - minX) * 10) / 10 : 0;
+  const shiftY = minY < padding ? Math.round((padding - minY) * 10) / 10 : 0;
+  if (shiftX > 0 || shiftY > 0) {
+    for (const pt of scene.points) {
+      pt.x = Math.round((pt.x + shiftX) * 10) / 10;
+      pt.y = Math.round((pt.y + shiftY) * 10) / 10;
+    }
+    maxX += shiftX;
+    maxY += shiftY;
+    changed = true;
+  }
+
+  const neededW = Math.min(2000, Math.ceil((maxX + padding) / 10) * 10);
+  const neededH = Math.min(1400, Math.ceil((maxY + padding) / 10) * 10);
+  if (neededW > scene.width) {
+    scene.width = neededW;
+    changed = true;
+  }
+  if (neededH > scene.height) {
+    scene.height = neededH;
+    changed = true;
+  }
+  return changed;
+}
+
+/**
+ * Removes the Markdown embed referencing a specific `math-fig-*.svg` basename from a note,
+ * leaving all other diagrams and prose strictly untouched.
+ */
+export function removeGeometryEmbedFromMarkdown(markdown: string, filename: string): string {
+  const base = filename.split("/").pop() ?? filename;
+  if (!base || !base.includes("math-fig-")) return markdown;
+  const escaped = base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // Match standalone embed line (either `![[...filename]]` or `![alt](...filename)`)
+  const standaloneLineRe = new RegExp(
+    `^[ \\t]*(?:!\\[\\[[^\\]]*${escaped}(?:\\|[^\\]]*)?\\]\\]|!\\[[^\\]]*\\]\\([^)]*${escaped}\\))[ \\t]*(?:\\r?\\n)?`,
+    "gm"
+  );
+  const afterLine = markdown.replace(standaloneLineRe, "");
+  if (afterLine !== markdown) return afterLine;
+  // Fallback: inline embed within a line containing surrounding prose
+  const inlineRe = new RegExp(
+    `(?:!\\[\\[[^\\]]*${escaped}(?:\\|[^\\]]*)?\\]\\]|!\\[[^\\]]*\\]\\([^)]*${escaped}\\))`,
+    "g"
+  );
+  return markdown.replace(inlineRe, "");
+}

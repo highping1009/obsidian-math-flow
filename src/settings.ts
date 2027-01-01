@@ -84,8 +84,7 @@ export class MathFlowSettingTab extends PluginSettingTab {
             await this.plugin.saveSettings();
           });
         area.inputEl.rows = 4;
-        area.inputEl.style.width = "100%";
-        area.inputEl.style.fontFamily = "var(--font-monospace)";
+        area.inputEl.addClass("mf-alias-textarea");
       });
 
     // 5. Local Adaptive Learning + Reset / Unsuppress

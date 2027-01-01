@@ -19,13 +19,15 @@ All output stays **100% native Markdown, standard LaTeX (`$...$` / `$$...$$`), s
 * **Local Adaptive Learning**: Learns preferred candidates and automatically suppresses frequently reverted false positives locally in your vault.
 * **Safe Exemption Zones**: Never triggers inside YAML frontmatter, fenced code blocks, inline code, URLs, calendar dates, or `[[WikiLinks]]`.
 
-### 2. Borderless In-Document SVG Geometry (`⌘ + D`)
-* Press **`⌘ + D`** to insert a transparent, theme-adaptive interactive SVG figure (`![[math-fig-*.svg]]`) right inside your note—no separate canvas tab required.
+### 2. Borderless In-Document & Canvas SVG Geometry
+* Run **Insert inline geometry** (bind your preferred shortcut in **Settings → Hotkeys**) to insert a transparent, theme-adaptive interactive SVG figure directly inside your note or create a hidden geometry card right in Obsidian Canvas (stored under `.math-flow/<note-or-canvas>/` by default so your File Explorer and Graph View stay clutter-free).
 * **Pure Trackpad Zero-Modifier State Machine**:
   * **Blank tap**: Create auto-labeled point (`A, B, C...`; circle centers default to `O`).
-  * **Blank drag** (press-drag or macOS Three-Finger Drag): Modeless recognition for line segments, circles (algebraic least-squares fit), angle/right-angle arcs (`∟`), and scribble-to-erase.
-  * **Tap existing point → glide effortlessly → tap target**: Zero-pressure precision line drawing with 6 snap targets (vertices, midpoints, line/circle intersections, perpendicular foot, horizontal/vertical axis lock).
-  * **Drag existing point**: Move vertex smoothly; **double-tap** segment/circle to toggle dashed auxiliary line; **double-tap** vertex to rename (`O_1`, `P'`).
+  * **Blank drag**: Modeless recognition for line segments, one-stroke closed triangles & quadrilaterals, circles (with automatic 3-point circumcircle snapping), angle/right-angle arcs (`∟`), and scribble-to-erase; pause ~380ms mid-stroke for GoodNotes-style Hold-to-Shape live adjustment.
+  * **Hold-to-Drag with Haptics**: Hold ~0.22s on a segment to rigid-body move the connected figure, hold ~0.22s on a circle circumference to resize like a compass (snapping to vertices or tangents), or hold ~0.28s on blank space to pan the scene.
+  * **Tap existing point → glide effortlessly → tap target**: Zero-pressure precision line drawing with 8 snap targets (vertices, intersections, midpoints, perpendicular foot with auto `∟` mark, circle tangents, collinear extensions, and horizontal/vertical axis lock).
+  * **Drag existing point**: Move vertex smoothly; **double-tap** segment/circle to toggle dashed auxiliary line; **double-tap** vertex to rename (`O_1`, `P'`); **right-click / two-finger tap** for eraser; **`⌘ + Z` / `⌘ + ⇧ + Z`** for scoped undo/redo.
+  * **1:1 Full-Space Focus Overlay (`⤢` / `⌘ + Enter`) & Safe Two-Step Delete**: Expand any diagram into a full-space 1:1 drawing canvas (auto-fitting on close) or cleanly delete the canvas and backing SVG with two-step confirmation.
   * **Zero Scroll Trap**: Two-finger scrolling always scrolls your Obsidian note natively.
 * **Lossless Portable SVG**: Geometry data is embedded inside `<metadata data-math-flow="...">`, so diagrams render cleanly in Reading View, PDF export, and Obsidian Mobile.
 
@@ -34,7 +36,9 @@ All output stays **100% native Markdown, standard LaTeX (`$...$` / `$$...$$`), s
 * Press **`Tab`** to accept; press **`⌥ + =`** or click the ghost text to toggle exact fraction vs. decimal. Never triggers on algebraic variables (`x = 5`) or dates.
 
 ### 4. Native Obsidian Canvas Enhancements
-* All editor features (IME LaTeX conversion, inline arithmetic, `⌘ + D` geometry) work seamlessly inside Canvas text cards.
+* All editor features (IME LaTeX conversion, inline arithmetic, inline geometry) work seamlessly inside Canvas text cards.
+* Standalone Canvas geometry cards follow Obsidian's native two-state model: drag to move the card, double-click to draw, `Esc` to exit.
+* **Evolve Canvas Geometry**: Duplicate a selected geometry card into a new connected auxiliary-line step card (`作輔助線`).
 * Canvas edge labels automatically convert logic shorthand (`=>` → `⇒`, `<=>` → `⇔`, `垂直` → `⊥`, `矛盾` → `⊥ 矛盾`).
 * **Synthesize Proof to Markdown**: Command to topologically sort selected Canvas cards (Kahn's algorithm with spatial fallback) and copy a clean linear Markdown proof draft to the clipboard.
 

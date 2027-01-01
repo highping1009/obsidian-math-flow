@@ -31,6 +31,10 @@ const EDGE_SYMBOL_RULES: EdgeSymbolRule[] = [
  */
 export function transformEdgeLabelText(text: string): string {
   for (const rule of EDGE_SYMBOL_RULES) {
+    if (text.endsWith(rule.symbol)) {
+      // Idempotence guard: e.g. "⊥ 矛盾" already ends with "矛盾" — never re-expand!
+      return text;
+    }
     if (text.endsWith(rule.trigger)) {
       // Avoid splitting ASCII letters on ASCII triggers like "perp"
       if (/^[a-z]+$/i.test(rule.trigger)) {
@@ -49,9 +53,11 @@ export function transformEdgeLabelText(text: string): string {
  */
 export class CanvasEdgeLabelHook {
   private readonly handler: (e: Event) => void;
+  private isDispatching = false;
 
   constructor() {
     this.handler = (e: Event) => {
+      if (this.isDispatching) return;
       const target = e.target as HTMLInputElement | HTMLTextAreaElement | null;
       if (!target) return;
       if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
@@ -70,7 +76,12 @@ export class CanvasEdgeLabelHook {
         target.value = transformed + after;
         const newPos = transformed.length;
         target.setSelectionRange?.(newPos, newPos);
-        target.dispatchEvent(new Event("input", { bubbles: true }));
+        this.isDispatching = true;
+        try {
+          target.dispatchEvent(new Event("input", { bubbles: true }));
+        } finally {
+          this.isDispatching = false;
+        }
       }
     };
   }

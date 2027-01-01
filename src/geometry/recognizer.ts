@@ -4,6 +4,7 @@ import { dist } from "./snapper";
 export type RecognizedStroke =
   | { kind: "point"; x: number; y: number }
   | { kind: "segment"; start: Vec2; end: Vec2 }
+  | { kind: "polygon"; vertices: Vec2[] }
   | { kind: "circle"; cx: number; cy: number; radius: number }
   | { kind: "angle"; vertexId: string; p1Id: string; p2Id: string; isRightAngle: boolean }
   | { kind: "erase"; path: Vec2[] };
@@ -264,9 +265,137 @@ function tryRecognizeCircle(pts: Vec2[]): { cx: number; cy: number; radius: numb
   return { cx, cy, radius: meanR };
 }
 
+function rdpSimplify(pts: Vec2[], epsilon: number): Vec2[] {
+  if (pts.length <= 2) return pts.slice();
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  let maxDist = 0;
+  let splitIdx = 0;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const d = pointToLineDistance(pts[i], first, last);
+    if (d > maxDist) {
+      maxDist = d;
+      splitIdx = i;
+    }
+  }
+  if (maxDist > epsilon) {
+    const left = rdpSimplify(pts.slice(0, splitIdx + 1), epsilon);
+    const right = rdpSimplify(pts.slice(splitIdx), epsilon);
+    return [...left.slice(0, -1), ...right];
+  }
+  return [first, last];
+}
+
 /**
- * Classifies a single freehand pointer stroke into one of the 5 modeless geometry actions:
- * Point | Scribble Erase | Circle | Angle Mark | Line Segment.
+ * Recognizes a one-stroke closed triangle (3 vertices) or quadrilateral (4 vertices).
+ * Runs before circle recognition; uses strict RDP simplification + per-edge straightness
+ * so smooth hand-drawn circles always simplify to >= 6 vertices and are never misclassified.
+ */
+function tryRecognizePolygon(pts: Vec2[]): Vec2[] | null {
+  const sampled = resample(pts, 5);
+  if (sampled.length < 10) return null;
+  const pathLen = totalPathLength(sampled);
+  if (pathLen < 60) return null;
+
+  let minX = Infinity,
+    maxX = -Infinity,
+    minY = Infinity,
+    maxY = -Infinity;
+  for (const p of sampled) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const diag = Math.hypot(maxX - minX, maxY - minY);
+  if (diag < 36) return null;
+
+  // Must close near the starting point
+  const closeGap = dist(sampled[0], sampled[sampled.length - 1]);
+  if (closeGap > Math.max(28, diag * 0.25)) return null;
+
+  // Split closed loop at the farthest point from sampled[0] so RDP does not collapse start==end
+  let farIdx = 1;
+  let farDist = -1;
+  for (let i = 1; i < sampled.length - 1; i++) {
+    const d = dist(sampled[0], sampled[i]);
+    if (d > farDist) {
+      farDist = d;
+      farIdx = i;
+    }
+  }
+  if (farDist < 20) return null;
+
+  const eps = Math.max(9, diag * 0.075);
+  const chainA = rdpSimplify(sampled.slice(0, farIdx + 1), eps);
+  const chainB = rdpSimplify(sampled.slice(farIdx), eps);
+  const rawVerts = [...chainA.slice(0, -1), ...chainB.slice(0, -1)];
+
+  // Merge vertices that are very close together (e.g. near closure seam)
+  const mergeThreshold = Math.max(16, diag * 0.14);
+  const merged: Vec2[] = [];
+  for (const v of rawVerts) {
+    if (merged.length === 0 || dist(merged[merged.length - 1], v) >= mergeThreshold) {
+      merged.push(v);
+    }
+  }
+  if (merged.length > 1 && dist(merged[0], merged[merged.length - 1]) < mergeThreshold) {
+    merged.pop();
+  }
+
+  // Drop nearly-collinear redundant vertices (turning angle < 24°)
+  const verts: Vec2[] = [];
+  const n0 = merged.length;
+  if (n0 < 3) return null;
+  for (let i = 0; i < n0; i++) {
+    const prev = merged[(i - 1 + n0) % n0];
+    const curr = merged[i];
+    const next = merged[(i + 1) % n0];
+    const v1x = curr.x - prev.x;
+    const v1y = curr.y - prev.y;
+    const v2x = next.x - curr.x;
+    const v2y = next.y - curr.y;
+    const l1 = Math.hypot(v1x, v1y);
+    const l2 = Math.hypot(v2x, v2y);
+    if (l1 < 1e-3 || l2 < 1e-3) continue;
+    const cos = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (l1 * l2)));
+    const turnDeg = (Math.acos(cos) * 180) / Math.PI;
+    if (turnDeg >= 24) {
+      verts.push(curr);
+    }
+  }
+
+  if (verts.length !== 3 && verts.length !== 4) return null;
+
+  // Verify non-degenerate area (shoelace formula)
+  let area2 = 0;
+  for (let i = 0; i < verts.length; i++) {
+    const a = verts[i];
+    const b = verts[(i + 1) % verts.length];
+    area2 += a.x * b.y - b.x * a.y;
+  }
+  if (Math.abs(area2) / 2 < 350) return null;
+
+  // Verify every sampled stroke point hugs the polygon edges tightly (rejects circles!)
+  const maxAllowedDev = Math.max(11, diag * 0.095);
+  let sumDev = 0;
+  for (const p of sampled) {
+    let minEdgeDist = Infinity;
+    for (let i = 0; i < verts.length; i++) {
+      const d = distToFiniteSegment(p, verts[i], verts[(i + 1) % verts.length]);
+      if (d < minEdgeDist) minEdgeDist = d;
+    }
+    if (minEdgeDist > maxAllowedDev) return null;
+    sumDev += minEdgeDist;
+  }
+  if (sumDev / sampled.length > Math.max(5.5, diag * 0.045)) return null;
+
+  return verts;
+}
+
+/**
+ * Classifies a single freehand pointer stroke into one of the 6 modeless geometry actions:
+ * Point | Scribble Erase | Polygon (Triangle/Quad) | Circle | Angle Mark | Line Segment.
  */
 export function recognizeStroke(
   rawPoints: Vec2[],
@@ -285,19 +414,25 @@ export function recognizeStroke(
     return { kind: "erase", path: rawPoints };
   }
 
-  // 3. Closed circle
+  // 3. One-stroke closed triangle / quadrilateral
+  const poly = tryRecognizePolygon(rawPoints);
+  if (poly) {
+    return { kind: "polygon", vertices: poly };
+  }
+
+  // 4. Closed circle
   const circle = tryRecognizeCircle(rawPoints);
   if (circle) {
     return { kind: "circle", ...circle };
   }
 
-  // 4. Short angle arc at an existing vertex
+  // 5. Short angle arc at an existing vertex
   const angleMark = tryRecognizeAngleMark(rawPoints, scene);
   if (angleMark) {
     return { kind: "angle", ...angleMark };
   }
 
-  // 5. Straight line segment (fallback if sufficiently linear)
+  // 6. Straight line segment (fallback if sufficiently linear)
   const start = rawPoints[0];
   const end = rawPoints[rawPoints.length - 1];
   const chord = dist(start, end);
@@ -345,13 +480,25 @@ export function eraseObjectsAlongPath(scene: GeometryScene, path: Vec2[]): boole
     return true;
   });
 
-  // Remove orphaned angle marks whose segments were deleted
-  const validEdge = (a: string, b: string) =>
-    scene.segments.some(
-      (s) => (s.p1Id === a && s.p2Id === b) || (s.p1Id === b && s.p2Id === a)
-    );
+  // Remove orphaned angle marks whose defining rays/segments were deleted
+  const validRay = (vertexId: string, targetId: string) => {
+    const v = getPointById(scene, vertexId);
+    if (!v) return false;
+    for (const s of scene.segments) {
+      if ((s.p1Id === vertexId && s.p2Id === targetId) || (s.p1Id === targetId && s.p2Id === vertexId)) {
+        return true;
+      }
+      // Also allow vertex lying collinearly on a segment that ends at targetId (e.g. perpendicular foot H on BC)
+      if (s.p1Id === targetId || s.p2Id === targetId) {
+        const a = getPointById(scene, s.p1Id);
+        const b = getPointById(scene, s.p2Id);
+        if (a && b && distToFiniteSegment(v, a, b) <= 2.5) return true;
+      }
+    }
+    return false;
+  };
   scene.angles = scene.angles.filter(
-    (m) => validEdge(m.vertexId, m.p1Id) && validEdge(m.vertexId, m.p2Id)
+    (m) => validRay(m.vertexId, m.p1Id) && validRay(m.vertexId, m.p2Id)
   );
 
   // Remove isolated points only if user directly scribbled over them and they have no attached objects
