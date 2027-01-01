@@ -96,13 +96,15 @@ export class AdaptiveRanker {
     let effectiveCount = 0;
     if (prev) {
       const elapsed = Math.max(0, now - prev.updatedAt);
-      const decay = Math.pow(0.5, elapsed / DECAY_HALF_LIFE_MS);
+      // Only apply 30-day half-life decay across separate sessions (> 1 hour);
+      // two reverts within the same session must reliably reach SUPPRESS_THRESHOLD.
+      const decay = elapsed > 60 * 60 * 1000 ? Math.pow(0.5, elapsed / DECAY_HALF_LIFE_MS) : 1;
       effectiveCount = prev.count * decay;
     }
-    const nextCount = effectiveCount + 1;
+    const nextCount = Number((effectiveCount + 1).toFixed(3));
     const suppressed = nextCount >= SUPPRESS_THRESHOLD;
     this.data.suppressions[key] = {
-      count: Number(nextCount.toFixed(3)),
+      count: nextCount,
       suppressed,
       updatedAt: now
     };
